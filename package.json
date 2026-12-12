@@ -1,0 +1,23 @@
+{
+  "name": "tergo",
+  "version": "0.1.0",
+  "description": "Serverless team retrospectives - staged, P2P, human-centered",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/",
+    "build": "esbuild src/main.js --bundle --format=iife --outfile=bundle.js --minify",
+    "serve": "python3 -m http.server 8000",
+    "e2e": "node test/e2e.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "trystero": "^0.21.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.0.0"
+  }
+}
