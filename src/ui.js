@@ -263,8 +263,7 @@ function cardEl(st, session, ui, c, opts = {}) {
     <div class="meta">
       <span class="author" style="--c:${st.peers[c.authorId]?.color || '#888'}">${esc(peerName(st, c.authorId))}</span>
       ${open && votes ? `<span class="votes">${votes} vote${votes > 1 ? 's' : ''}${voters.length ? ' · ' + voters.map(v => esc(v.name)).join(', ') : ''}</span>` : ''}
-      ${opts.votable ? `<span class="votelabel">${myN ? `your votes ${pips(myN, myN)}` : 'click to vote +1'}</span>` : ''}
-      ${opts.votable && myN ? `<button class="sm unvote" data-act="unvote" data-id="${c.id}" title="Take one vote back">−1</button>` : ''}
+      ${opts.votable ? `<span class="votestep" title="Your votes on this card"><button class="sm" data-act="unvote" data-id="${c.id}" ${myN > 0 ? '' : 'disabled'} aria-label="Remove one vote from this card">−</button><b>${myN}</b><button class="sm" data-act="vote" data-id="${c.id}" ${votesRemaining(st, session.selfId) > 0 ? '' : 'disabled'} aria-label="Add one vote to this card">+</button></span>` : ''}
       ${opts.editable ? `<span class="tools"><button class="sm" data-act="editCard" data-id="${c.id}">edit</button><button class="sm" data-act="deleteCard" data-id="${c.id}">delete</button></span>` : ''}
     </div>
   </div>`
@@ -349,8 +348,8 @@ function voteView(st, session, ui) {
       </div>` : ''}
       ${groups.map(g => `
         <h3 class="gtitle">${esc(g.title)}</h3>
-        <div class="cards">${groupCard(g).map(c => cardEl(st, session, ui, c, { votable: true, clickAct: 'vote' })).join('')}</div>`).join('')}
-      ${loose.length ? `<h3 class="gtitle">Ungrouped</h3><div class="cards">${loose.map(c => cardEl(st, session, ui, c, { votable: true, clickAct: 'vote' })).join('')}</div>` : ''}
+        <div class="cards">${groupCard(g).map(c => cardEl(st, session, ui, c, { votable: true })).join('')}</div>`).join('')}
+      ${loose.length ? `<h3 class="gtitle">Ungrouped</h3><div class="cards">${loose.map(c => cardEl(st, session, ui, c, { votable: true })).join('')}</div>` : ''}
       ${hostBar(st, session, 'See results & discuss')}
     </section>`
 }

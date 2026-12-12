@@ -135,20 +135,27 @@ try {
   assert(await waitFor(page, () => document.querySelectorAll('.groupbox').length >= 1, 5000, 'groups render'), 'auto-group renders group boxes')
   await page.screenshot({ path: `${SHOTS}/4-group.png` })
 
-  // vote: pips + click + keyboard (self-vote allowed so a solo host can vote)
+  // vote: pips + −/+/count stepper (self-vote allowed so a solo host can vote)
   await sub(page, { type: 'updateSettings', allowSelfVote: true })
   await sub(page, { type: 'setStage', stage: 'vote' })
   await waitFor(page, () => window.__tergo.session.state.stage === 'vote', 5000, 'vote')
   assert(await page.$('.votebar') !== null, 'votebar renders')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '5', 'vote budget starts at 5')
   assert((await page.$$('.votebar .pips i.on')).length === 5, '5 filled pips')
-  await page.click('.card.votable')
-  assert(await waitFor(page, () => document.querySelector('.card.myvote') !== null, 5000, 'myvote'), 'clicking a card marks my vote')
+  const plusSel = '.card.votable .votestep [data-act="vote"]'
+  const minusSel = '.card.votable .votestep [data-act="unvote"]'
+  assert(await page.$eval(minusSel, b => b.disabled), 'minus disabled at 0 votes on the card')
+  await page.click(plusSel)
+  assert(await waitFor(page, () => document.querySelector('.card.myvote') !== null, 5000, 'myvote'), 'plus button marks my vote')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget drops to 4 after voting')
-  // keyboard: Enter on a focused card casts a vote
-  await page.focus('.card.votable')
+  assert((await page.$eval('.card.votable .votestep b', el => el.textContent)).trim() === '1', 'stepper count shows 1')
+  // keyboard: Enter on the focused plus button casts a vote
+  await page.focus(plusSel)
   await page.keyboard.press('Enter')
-  assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 2, 5000, '2 votes'), 'Enter key on focused card casts a vote')
+  assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 2, 5000, '2 votes'), 'Enter key on plus button casts a vote')
+  await page.click(minusSel)
+  assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 1, 5000, '1 vote'), 'minus button withdraws a vote')
+  assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget restored after withdraw')
   await page.screenshot({ path: `${SHOTS}/5-vote.png` })
 
   // discuss
