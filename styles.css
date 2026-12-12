@@ -233,7 +233,13 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
   font-size: clamp(52px, 9vw, 84px); margin: 0 0 14px; letter-spacing: -2px; line-height: 1;
   background: linear-gradient(120deg, var(--text) 55%, var(--accent-strong));
   -webkit-background-clip: text; background-clip: text; color: transparent;
+  /* background-clip:text only paints inside the border box, so with line-height:1
+     the g descender fell outside it and was clipped — pad the bottom to cover it */
+  padding-bottom: 0.14em;
 }
+/* the wordmark's glyphs come from the clipped background, not from color — a
+   selection needs its own text color or the transparent fill hides the word */
+.landing h1::selection { background: var(--accent-strong); color: var(--accent-ink); }
 /* landing: ONE sharp-cornered card divided in two halves by a straight
    vertical line; the top rule is a perfectly straight 3px border line (no
    curved corners/eyebrows). CTAs are full-width, square, and anchored at the
