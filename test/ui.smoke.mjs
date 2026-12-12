@@ -1,6 +1,5 @@
-// UI smoke test: drives the real DOM in headless Chromium (no WebRTC needed —
-// a solo room works because the host applies its own actions). Verifies the
-// redesigned UI renders every stage and that focus survives re-renders.
+// UI smoke test: drives the real DOM in headless Chromium in a solo room.
+// Verifies the stage flow, shared activity controls and focus across re-renders.
 // Run: npm run test:ui
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -25,16 +24,25 @@ let failures = 0
 const ok = msg => console.log('  ✓', msg)
 const assert = (cond, msg) => { if (cond) ok(msg); else { failures++; console.error('  ✗ FAIL:', msg) } }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-async function waitFor(page, fn, timeout = 10000, label = '') {
+async function waitFor(page, fn, timeout = 10000, label = '', ...args) {
   const t0 = Date.now()
   while (Date.now() - t0 < timeout) {
-    try { if (await page.evaluate(fn)) return true } catch {}
+    try { if (await page.evaluate(fn, ...args)) return true } catch {}
     await sleep(200)
   }
   console.error('  ✗ timeout:', label)
   return false
 }
 const sub = (page, action) => page.evaluate(a => window.__tergo.session.submit(a), action)
+const readyButton = '.activity-bar [data-act="setReady"]'
+const readyCount = (page, count) => page.$eval('.activity-bar .ready-count', (el, expected) => {
+  const text = el.textContent.trim()
+  return expected === 1 ? /^(?:everyone|all 1|1 of 1) ready$/i.test(text) : /^0 of 1 ready$/i.test(text)
+}, count)
+const timerSeconds = (page) => page.$eval('#timerText', el => {
+  const time = el.textContent.match(/\b(\d+):(\d{2})\b/)
+  return time ? 60 * Number(time[1]) + Number(time[2]) : NaN
+})
 
 async function newPage(tag) {
   const p = await browser.newPage()
@@ -107,14 +115,53 @@ try {
   await phone('lobby')
   await desktop()
   await page.screenshot({ path: `${SHOTS}/2-lobby.png` })
+  const timerSettings = { weatherMinutes: 1, assessMinutes: 5, groupMinutes: 2, voteMinutes: 2, timerMinutes: 5 }
+  assert(await page.evaluate(settings => Object.entries(settings).every(([key, minutes]) =>
+    document.querySelector(`[data-setting="${key}"]`)?.valueAsNumber === minutes
+  ), timerSettings), 'lobby offers the five activity durations in minutes')
+  assert(!await page.$('.activity-bar'), 'lobby has no active timer')
+  await page.focus('[data-setting="weatherMinutes"]')
+  await page.keyboard.down('Control')
+  await page.keyboard.press('a')
+  await page.keyboard.up('Control')
+  await page.keyboard.type('2')
 
-  // lobby -> weather
+  // Shift only the browser's wall clock; timer ticks and user clicks still run normally.
+  await page.evaluate(() => {
+    const now = Date.now
+    let shift = 0
+    Date.now = () => now() + shift
+    window.advanceTestClock = ms => { shift += ms }
+  })
   await page.click('[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'weather', 5000, 'weather'), 'stage=weather')
+  const weatherSeconds = await timerSeconds(page)
+  assert(weatherSeconds >= 115 && weatherSeconds <= 120, 'weather starts with the duration changed in the lobby')
+  assert(await readyCount(page, 0) && !await page.$(`${readyButton}:enabled`), 'weather cannot be marked ready before submitting')
+  await page.click('.activity-bar [data-act="pauseTimer"]')
+  const pausedSeconds = await timerSeconds(page)
+  await page.evaluate(() => window.advanceTestClock(15_000))
+  await sleep(1100) // Allow a real timer tick while the mocked wall clock is ahead.
+  assert(await timerSeconds(page) === pausedSeconds, 'pausing keeps the countdown unchanged')
+  await page.click('.activity-bar [data-act="resumeTimer"]')
+  assert(await waitFor(page, paused => {
+    const [, minutes, seconds] = document.querySelector('#timerText').textContent.match(/\b(\d+):(\d{2})\b/) || []
+    const remaining = 60 * Number(minutes) + Number(seconds)
+    return remaining < paused && remaining > paused - 10
+  }, 5000, 'countdown resumes', pausedSeconds), 'resume continues the countdown without charging the paused time')
+  await page.evaluate(() => window.advanceTestClock(125_000))
+  assert(await waitFor(page, () => document.querySelector('#timerText')?.textContent.trim() === '00:00', 5000, 'timer expires'), 'weather clock reaches zero')
+  assert(await page.$('[data-act="revealWeather"]') && !await page.$('.weatherlist .w'), 'expiry neither advances nor reveals weather')
+  await page.click('.activity-bar [data-act="extendTimer"]')
+  const extendedSeconds = await timerSeconds(page)
+  assert(extendedSeconds >= 55 && extendedSeconds <= 60, 'extending an expired timer gives the activity another minute')
   // picking an emoji saves immediately — no check-in click
   await page.click('.wbtn[data-emoji="☀️"]')
   assert(await waitFor(page, () => window.__tergo.session.state.weather[window.__tergo.session.selfId]?.emoji === '☀️', 5000, 'pick saved'), 'picking an emoji saves the weather right away')
   // ...but the report stays hidden until the host reveals it
+  assert(await readyCount(page, 1) && await page.$eval(readyButton, el => /undo ready/i.test(el.textContent)), 'submitting weather automatically marks the participant ready')
+  await page.click(readyButton)
+  assert(await readyCount(page, 0), 'Undo ready clears automatic weather readiness')
   assert(await page.$('.weatherlist .w') === null, 'weather list hidden before reveal')
   await phone('weather')
   assert(await page.$$eval('.wbtn', buttons => new Set(buttons.map(b => b.offsetTop)).size === 1), 'five weather options share the same scale')
@@ -127,15 +174,17 @@ try {
   assert(await waitFor(page, () => window.__tergo.session.state.weatherRevealed === true, 5000, 'revealed'), 'host reveals the weather')
   assert(await waitFor(page, () => document.querySelector('.weatherlist .w')?.textContent.includes('☀️'), 5000, 'weather shows'), 'weather renders in list after reveal')
   assert((await page.$eval('.wbtn[data-emoji="☀️"]', el => el.disabled)), 'picks locked after reveal')
+  assert(!await page.$('.activity-bar'), 'revealing weather closes the timer and readiness controls')
   // once settled, the host button only advances to the next stage
   const nextLabel = (await page.$eval('button[data-act="next"]', el => el.textContent)).trim()
   assert(nextLabel.includes('Start assessing'), `after reveal the button only goes next (got "${nextLabel}")`)
   await page.click('button[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'assess', 5000, 'next'), 'next advances to assess')
 
+  assert(await page.$('.activity-bar #timerText') && await readyCount(page, 0), 'assessment starts with a timer and no one ready')
+  await page.click(readyButton)
+  assert(await readyCount(page, 1) && await page.$('.addcard'), 'manual readiness counts without locking or revealing the assessment')
   // focus preservation: type into assess textarea, force re-render, focus must survive
-  await sub(page, { type: 'setStage', stage: 'assess' })
-  await waitFor(page, () => window.__tergo.session.state.stage === 'assess', 5000, 'assess')
   await page.type('textarea[data-draft="col:well"]', 'friday deploy broke')
   await sub(page, { type: 'setName', name: 'Bob' }) // triggers full re-render
   await sleep(300)
@@ -167,9 +216,10 @@ try {
 
   assert(await page.$$eval('.col', cols => cols[0].offsetTop === cols[1].offsetTop && cols[2].offsetTop === cols[3].offsetTop && cols[0].offsetTop !== cols[2].offsetTop), 'four prompts use a balanced desktop grid')
   await page.click('[data-act="revealCards"]')
-  assert(await page.$('.board') && !await page.$('.addcard, [data-act="editCard"]'), 'card reveal locks writing before advancing')
+  assert(await page.$('.board') && !await page.$('.addcard, [data-act="editCard"], .activity-bar'), 'card reveal locks writing and closes the timer before advancing')
   await page.click('[data-act="next"]')
   await waitFor(page, () => window.__tergo.session.state.stage === 'group', 5000, 'group')
+  assert(await page.$('.activity-bar #timerText') && await readyCount(page, 0), 'grouping starts with its own timer and readiness')
   await page.click('button[data-act="autoGroup"]')
   assert(await waitFor(page, () => document.querySelectorAll('.groupbox').length >= 1, 5000, 'groups render'), 'auto-group renders group boxes')
   const groupId = await page.$eval('.groupbox', el => el.dataset.group)
@@ -205,6 +255,13 @@ try {
   await page.click(minusSel)
   assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 1, 5000, '1 vote'), 'minus button withdraws a vote')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget restored after withdraw')
+  assert(await readyCount(page, 0), 'an unfinished ballot does not automatically mark its voter ready')
+  for (let i = 0; i < 4; i++) await page.click(plusSel)
+  assert(await page.$eval('#votesLeft', el => el.textContent.trim() === '0') && await readyCount(page, 1), 'spending the full vote budget automatically marks its voter ready')
+  assert(!await page.$('.card .votes') && await page.$('[data-act="endVote"]'), 'everyone ready does not reveal the votes')
+  await page.click(minusSel)
+  assert(await readyCount(page, 0), 'withdrawing a vote clears automatic ballot readiness')
+  for (let i = 0; i < 3; i++) await page.click(minusSel)
   await page.click('.cards .card:nth-child(2) [data-act="vote"]')
   const contrast = () => page.$$eval('.card .coltag', tags => {
     const luminance = color => {
@@ -228,14 +285,28 @@ try {
   await page.click('.themeswitch [data-theme="system"]')
   await page.screenshot({ path: `${SHOTS}/5-vote.png` })
   await phone('vote')
+  await page.setViewport({ width: 320, height: 700 })
+  await page.click(readyButton)
+  await page.click('.activity-bar [data-act="pauseTimer"]')
   assert(await page.evaluate(() => {
-    const activity = document.querySelector('.layout')
-    activity.scrollTop = activity.scrollHeight
-    const budget = document.querySelector('#votesLeft').getBoundingClientRect()
+    const layout = document.querySelector('.layout')
+    layout.scrollTo({ top: layout.scrollHeight, behavior: 'instant' })
+    const content = layout.getBoundingClientRect()
     const footer = document.querySelector('.hostbar').getBoundingClientRect()
-    return activity.scrollTop > 0 && budget.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
-      budget.bottom <= activity.getBoundingClientRect().top && activity.getBoundingClientRect().bottom <= footer.top && footer.bottom <= innerHeight
-  }), 'mobile voting scrolls between the visible budget and host controls without overlap')
+    const visible = selector => {
+      const el = document.querySelector(selector)
+      if (!el) return false
+      const { left, right, top, bottom } = el.getBoundingClientRect()
+      return left >= 0 && right <= innerWidth && top >= 0 && bottom <= content.top &&
+        el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+    }
+    return layout.scrollTop > 0 && document.documentElement.scrollWidth <= innerWidth &&
+      ['.step.cur', '#votesLeft', '#timerText', '.ready-count', '[data-act="setReady"]',
+        '[data-act="resumeTimer"]', '[data-act="extendTimer"]'].every(visible) &&
+      content.bottom <= footer.top && footer.bottom <= innerHeight
+  }), 'on a narrow phone the timer, readiness, budget and host controls stay visible while the ballot scrolls')
+  await page.click('.activity-bar [data-act="resumeTimer"]')
+  await page.click(readyButton)
   await desktop()
 
   // votes stay private until the host reveals them; the reveal locks voting
@@ -244,24 +315,25 @@ try {
   await page.click('button[data-act="endVote"]')
   assert(await waitFor(page, () => window.__tergo.session.state.votesOpen === true, 5000, 'votesOpen'), 'host reveals the votes')
   assert(await waitFor(page, () => document.querySelector('.card .votes') !== null, 5000, 'counts visible'), 'vote counts render after reveal')
-  assert(!await page.$('.votestep, .votebar, [data-setting]'), 'results replace voting controls and budget')
+  assert(!await page.$('.votestep, .votebar, .activity-bar, [data-setting]'), 'results replace voting controls, budget and timer')
   assert(await page.$eval('.vote-overall', el => el.innerText.includes('tied')), 'a split result names the tie')
   assert(await page.$$eval('.rank', ranks => ranks[0].innerText === ranks[1].innerText && ranks[1].innerText !== ranks[2].innerText), 'equal totals share a rank')
   await page.screenshot({ path: `${SHOTS}/5b-results.png` })
   await page.click('button[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'discuss', 5000, 'next'), 'next advances to discuss')
+  assert(!await page.$('.activity-bar'), 'discussion has no timer until a topic is selected')
   await page.click('.cards .card[data-act="discuss"]')
-  assert(await waitFor(page, () => document.querySelector('#highlight') !== null && document.querySelector('#timerBar') !== null, 5000, 'highlight'), 'discuss highlight + timer bar render')
-  await sleep(1200)
-  const timer = await page.$eval('#timerText', el => el.textContent)
-  assert(/^\d+:\d{2}$/.test(timer), `timer ticking (${timer})`)
+  assert(await waitFor(page, () => !!document.querySelector('#highlight') && !!document.querySelector('.activity-bar #timerText'), 5000, 'highlight'), 'selecting a topic starts the discussion timer')
   await page.screenshot({ path: `${SHOTS}/6-discuss.png` })
   await phone('discuss')
   await desktop()
   const topic = await page.$eval('.hl-text', el => el.textContent)
   await page.type('form[data-form="note"] [data-draft]', 'Keep the checklist')
+  await page.click('.activity-bar [data-act="pauseTimer"]')
+  await page.click(readyButton)
   await page.click('.cards > li:nth-child(2) > [data-act="discuss"]')
   assert(await page.$eval('form[data-form="note"] [data-draft]', el => el.value === ''), 'another topic never inherits the note draft')
+  assert(await page.$('.activity-bar [data-act="pauseTimer"]:enabled') && await readyCount(page, 0), 'a new discussion topic starts running with fresh readiness')
   await page.click('.cards > li:first-child > [data-act="discuss"]')
   assert(await page.$eval('form[data-form="note"] [data-draft]', el => el.value === 'Keep the checklist'), 'returning restores the original topic draft')
   await page.click('form[data-form="note"] button')
@@ -283,6 +355,7 @@ try {
   await page.click('[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'done', 5000, 'done'), 'stage=done')
   const summary = await page.$eval('.summary', el => el.innerText)
+  assert(!await page.$('.activity-bar'), 'summary has no active timer')
   assert(summary.includes('smoke test') && summary.includes('Owner: Bob'), 'summary shows action item and owner')
   assert(summary.includes('friday deploy'), 'summary shows cards')
   assert(summary.includes('Keep the checklist'), 'discussion notes survive into the summary')

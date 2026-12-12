@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createSession } from '../src/protocol.js'
+import { isReady } from '../src/state.js'
 
 const ROOM = 'TEST2345'
 const KEY = 'host-key'
@@ -112,6 +113,32 @@ test('only the host relays member actions, deduplicating repeated transport deli
   net.drain()
   assert.deepEqual(host.state.cards.map(c => c.text), ['Once', 'Twice'])
   assert.deepEqual(guest.state.cards, host.state.cards)
+})
+
+test('late join, host takeover and reclaim keep the same activity and readiness', t => {
+  const net = mesh(t)
+  const host = create(net)
+  net.submit(host, { type: 'setStage', stage: 'weather' })
+  net.submit(host, { type: 'revealWeather' })
+  net.submit(host, { type: 'setStage', stage: 'assess' })
+  const { id: activity, endsAt } = host.state.timer
+  const guest = net.add('B', { memberKey: 'b' })
+  assert.equal(guest.state.timer.endsAt, endsAt)
+  net.submit(guest, { type: 'extendTimer', activity })
+  assert.equal(host.state.timer.endsAt, endsAt)
+  net.submit(guest, { type: 'setReady', activity, ready: true })
+  assert.ok(isReady(host.state, 'B'))
+  net.submit(host, { type: 'pauseTimer', activity })
+  const paused = guest.state.timer.pausedMs
+  assert.ok(paused > 0)
+  net.leave('A')
+  net.submit(guest, { type: 'extendTimer', activity })
+  const refreshed = net.add('A2', { hostKey: KEY, memberKey: 'a' })
+  assert.equal(refreshed.state.timer.pausedMs, paused + 60000)
+  assert.ok(isReady(refreshed.state, 'B'))
+  net.submit(refreshed, { type: 'resumeTimer', activity })
+  assert.equal(guest.state.timer.pausedMs, null)
+  assert.equal(guest.state.timer.endsAt, refreshed.state.timer.endsAt)
 })
 
 test('host departure elects the earliest participant and a keyed refresh remaps only the original host', t => {

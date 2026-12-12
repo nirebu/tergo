@@ -41,13 +41,22 @@ support that activity, not compete with it.
 | :--- | :--- | :--- |
 | **Landing** | Your way into the room | Enter your display name and create a room or look up an 8-character code. Only creation starts a new room. |
 | **Preview** | The team you’re joining | Check the room, stage and people before joining. An invite link skips this step. |
-| **Lobby** | The invitation | Copy the invite link or code, check who’s here, then start. Adjust settings only if needed. |
+| **Lobby** | The invitation | Copy the invite link or code, check who’s here, and adjust activity times and voting settings before starting. |
 | **Weather** | Your check-in | Pick your weather. It saves immediately. The host reveals the spread, including ties. |
 | **Assess** | Your thoughts | Write independently across four prompts. The host can see participation without reading other people’s cards. |
 | **Group** | Related ideas | Move cards into groups by menu or drag. Auto-group works on ungrouped cards only. |
 | **Vote** | Your remaining choices | Spread votes or stack them on one idea. After reveal, compare ranked results and ties. |
 | **Discuss** | The current topic and decisions | Work through the ranked queue. Capture notes, actions and owners alongside the topic. |
 | **Summary** | The agreed plan | Review commitments and discussion outcomes first, then votes, remaining ideas and team weather. Take the record with you as Markdown or JSON. |
+
+**Shared timers.** Weather starts with 1 minute, Assess with 5, Group and
+Vote with 2 each, and each discussion topic with 5. The host can pause,
+resume or add a minute, even after time runs out. At 00:00 you can keep working.
+
+**Ready to move on?** Choose **I’m done** or **Undo ready**. Picking weather
+or spending your last vote marks you ready automatically. Everyone sees the
+connected team’s progress and who’s ready in People. Neither readiness nor
+the clock reveals anything or moves the retro forward.
 
 **Reveal, lock, advance.** Weather, cards and votes stay hidden from teammates
 in the interface until the host explicitly reveals each set. Revealing locks

@@ -1,5 +1,6 @@
 import {
   STAGES, STAGE_LABELS, WEATHERS, canVisitStage, participants, weatherVisible,
+  TIMER_SETTINGS, remainingMs, isReady, canSetReady,
 } from './state.js'
 import { isRoomCode } from './net.js'
 import { esc, hostBar, isHost } from './view.js'
@@ -27,6 +28,7 @@ function focusSelector(el) {
   const key = ['draft', 'move', 'setting', 'act'].find(k => el.dataset[k])
   if (!key) return null
   let selector = `[data-${key}="${CSS.escape(el.dataset[key])}"]`
+  if (el.matches('[data-act="pauseTimer"], [data-act="resumeTimer"]')) return '.pause-toggle'
   for (const k of ['id', 'stage', 'theme', 'emoji']) {
     if (el.dataset[k]) selector += `[data-${k}="${CSS.escape(el.dataset[k])}"]`
   }
@@ -36,6 +38,9 @@ function focusSelector(el) {
 const views = { lobby: lobbyView, weather: weatherView, assess: assessView, group: groupView, vote: voteView, discuss: discussView, done: doneView }
 
 export function renderApp(root, session, ui) {
+  // Local settings submit synchronously. Replacing the clicked control on
+  // number-field blur would swallow the click (including Start retro).
+  if (ui.savingSetting) return
   const st = session?.state
   const screen = ui.preview ? 'preview' : !ui.room ? 'landing' : st?.stage || 'connecting'
   const same = root.dataset.screen === screen
@@ -48,13 +53,12 @@ export function renderApp(root, session, ui) {
   const scrollY = retainPosition ? window.scrollY : 0
   const activityScroll = retainPosition && root.querySelector('.layout')?.scrollTop
   root.dataset.topic = topic
-  const settingsOpen = same && root.querySelector('.settings')?.open
   root.dataset.screen = screen
   if (!same) { ui.editingCard = null; ui.editingGroup = null }
+  clearTimeout(ui.timerTick)
   if (ui.preview) renderPreview(root, session, ui)
   else if (!ui.room) renderLanding(root, ui)
   else renderRoom(root, session, ui)
-  if (settingsOpen && isHost(session)) root.querySelector('.settings').open = true
   if (selector) {
     const el = root.querySelector(selector)
     el?.focus({ preventScroll: true })
@@ -75,10 +79,52 @@ function stepper(st, host = false) {
   }).join('')}</nav>`
 }
 
+function activityBar(st, session) {
+  const paused = st.timer.pausedMs !== null
+  const ids = Object.keys(st.peers)
+  const count = ids.reduce((n, id) => n + Number(isReady(st, id)), 0)
+  const all = count === ids.length
+  return `<div class="activity-bar">
+    <div class="clock">
+      <span class="timer" id="timerText" role="timer" aria-label="Time remaining"></span>
+      ${isHost(session) ? `<button data-act="extendTimer" aria-label="Add one minute">+1 min</button>
+        <button class="pause-toggle" data-act="${paused ? 'resumeTimer' : 'pauseTimer'}">${paused ? 'Resume' : 'Pause'}</button>` : ''}
+      <span class="clock-status" role="status">${paused ? 'Paused' : ''}</span>
+    </div>
+    <div class="readiness">
+      <span class="ready-count${all ? ' complete' : ''}" role="status">${all ? 'Everyone' : `${count} of ${ids.length}`} ready</span>
+      ${canSetReady(st, session.selfId) ? `<button data-act="setReady">${isReady(st, session.selfId) ? 'Undo ready' : 'I’m done'}</button>` : ''}
+    </div>
+    <div class="timerbar" aria-hidden="true"><i id="timerBar"></i></div>
+  </div>`
+}
+
+// A snapshot replaces the bar. Between snapshots, touch only the clock.
+function startClock(root, st, ui) {
+  const text = root.querySelector('#timerText')
+  const bar = root.querySelector('#timerBar')
+  function tick() {
+    const ms = remainingMs(st, Date.now())
+    const seconds = Math.ceil(ms / 1000)
+    text.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+    text.classList.toggle('low', seconds <= 30)
+    bar.style.width = `${Math.min(100, 100 * ms / st.timer.durationMs)}%`
+    if (!ms) {
+      root.querySelector('.clock-status').textContent = 'Time’s up'
+      const pause = root.querySelector('.pause-toggle')
+      if (pause) pause.disabled = true
+    } else if (st.timer.pausedMs === null) {
+      ui.timerTick = setTimeout(tick, ms % 1000 || 1000)
+    }
+  }
+  tick()
+}
+
 function peopleList(st) {
   return `<ul class="people">${Object.values(st.peers).map(p => {
     const w = st.weather[p.id]
-    return `<li style="--c:${p.color}"><i></i><span class="pname">${esc(p.name)}</span>${p.id === st.hostId ? '<span class="hosttag">host</span>' : ''}${w ? `<span class="w">${weatherVisible(st) ? w.emoji : '✓'}</span>` : ''}</li>`
+    const ready = st.timer && isReady(st, p.id)
+    return `<li style="--c:${p.color}"><i></i><span class="pname">${esc(p.name)}</span>${p.id === st.hostId ? '<span class="hosttag">host</span>' : ''}${ready ? '<span class="ready-tag">Ready</span>' : ''}${w && (weatherVisible(st) || !st.timer) ? `<span class="w">${weatherVisible(st) ? w.emoji : '✓'}</span>` : ''}</li>`
   }).join('')}</ul>`
 }
 
@@ -101,6 +147,7 @@ function renderRoom(root, session, ui) {
         ${themeSwitch(ui)}
         ${st ? stepper(st, isHost(session)) : ''}
       </header>
+      ${st?.timer ? activityBar(st, session) : ''}
       ${budget ? voteBudget(st, session) : ''}
     </div>
     ${st ? `<div class="layout">
@@ -114,6 +161,7 @@ function renderRoom(root, session, ui) {
         ${session.status === 'host-left' ? '<p class="status dim" role="status">Host left. Choosing a new host…</p>' : ''}
       </aside>
     </div>${hostBar(st, session)}` : `<main class="panel">${lookupStatus(session)}<button data-act="cancelPreview">← Back</button></main>`}`
+  if (st?.timer) startClock(root, st, ui)
 }
 
 function renderLanding(root, ui) {
@@ -193,14 +241,18 @@ function lobbyView(st, session, ui) {
         <p class="dim">${Object.keys(st.peers).length} connected · ${isHost(session) ? 'You’re hosting. Share the invite, not your address bar.' : `Hosted by ${esc(st.peers[st.hostId]?.name)}`}</p>
       </div>
       ${profileForm(st, session, ui)}
-      ${isHost(session) ? `<details class="settings">
-        <summary>Retro settings · ${st.settings.votesPerPerson} votes per person · ${st.settings.timerMinutes} min per topic</summary>
+      ${isHost(session) ? `<section class="settings" aria-labelledby="retro-settings-heading">
+        <h2 id="retro-settings-heading">Retro settings</h2>
         <div class="setrows">
           <label class="setrow"><span class="setlbl">Votes per person</span><input type="number" min="1" max="20" data-setting="votesPerPerson" value="${st.settings.votesPerPerson}" ${st.votesOpen ? 'disabled' : ''}></label>
-          <label class="setrow"><span class="setlbl">Discussion timer (min)</span><input type="number" min="1" max="60" data-setting="timerMinutes" value="${st.settings.timerMinutes}"></label>
           <label class="setrow"><span class="setlbl">Allow voting for own cards</span><input type="checkbox" data-setting="allowSelfVote" ${st.settings.allowSelfVote ? 'checked' : ''} ${st.votesOpen ? 'disabled' : ''}></label>
         </div>
-      </details>` : ''}
+        <fieldset class="durations">
+          <legend>Time per activity (minutes)</legend>
+          ${Object.entries(TIMER_SETTINGS).map(([stage, key]) => `<label>${stage === 'discuss' ? 'Per topic' : STAGE_LABELS[stage]}
+            <input type="number" min="1" max="60" data-setting="${key}" value="${st.settings[key]}"></label>`).join('')}
+        </fieldset>
+      </section>` : ''}
     </section>`
 }
 
@@ -258,7 +310,22 @@ function download(name, content, mime) {
 
 export function bindUI(root, session, ui, hooks) {
   const render = () => renderApp(root, session, ui)
+  function saveSetting(field) {
+    const key = field.dataset.setting
+    const checkbox = field.type === 'checkbox'
+    ui.savingSetting = true
+    try {
+      session.submit({ type: 'updateSettings', [key]: checkbox ? field.checked : Number(field.value) })
+      if (!checkbox) field.value = session.state.settings[key]
+    } finally {
+      ui.savingSetting = false
+    }
+  }
   root.addEventListener('input', e => {
+    const field = e.target
+    if (field.dataset.setting && field.type === 'number' && field.value && field.validity.valid) {
+      saveSetting(field)
+    }
     const k = e.target.dataset.draft
     if (k) {
       ui.drafts[k] = e.target.value
@@ -268,9 +335,8 @@ export function bindUI(root, session, ui, hooks) {
   root.addEventListener('change', e => {
     const { setting, move, draft } = e.target.dataset
     if (draft && e.target.tagName === 'SELECT') ui.drafts[draft] = e.target.value
-    if (setting) {
-      const v = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value)
-      session.submit({ type: 'updateSettings', [setting]: v })
+    if (setting && (e.target.type === 'checkbox' || e.target.valueAsNumber !== session.state.settings[setting])) {
+      saveSetting(e.target)
     }
     if (move) session.submit({ type: 'moveCard', cardId: move, groupId: e.target.value || null })
   })
@@ -331,6 +397,10 @@ export function bindUI(root, session, ui, hooks) {
         const stage = el.dataset.stage || STAGES[STAGES.indexOf(st.stage) + (act === 'next' ? 1 : -1)]
         session.submit({ type: 'setStage', stage }); break
       }
+      case 'pauseTimer': case 'resumeTimer': case 'extendTimer':
+        session.submit({ type: act, activity: st.timer.id }); break
+      case 'setReady':
+        session.submit({ type: act, activity: st.timer.id, ready: !isReady(st, session.selfId) }); break
       case 'pickWeather': session.submit({ type: 'setWeather', emoji: el.dataset.emoji }); break
       case 'revealWeather': case 'revealCards': case 'endVote': case 'autoGroup': session.submit({ type: act }); break
       case 'vote': case 'unvote': session.submit({ type: 'castVote', cardId: id, delta: act === 'vote' ? 1 : -1 }); break

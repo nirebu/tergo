@@ -150,24 +150,6 @@ const facade = {
 }
 bindUI(root, facade, ui, hooks)
 
-// Discussion timer tick (updates only the timer text, no full re-render).
-setInterval(() => {
-  const st = session?.state
-  const el = document.getElementById('timerText')
-  if (!st || !el || st.stage !== 'discuss' || !st.discussing) return
-  const total = st.settings.timerMinutes * 60
-  const elapsed = Math.floor((Date.now() - st.discussStartedAt) / 1000)
-  const left = Math.max(0, total - elapsed)
-  const txt = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
-  el.textContent = txt
-  el.classList.toggle('low', left <= 60 && total > 0)
-  const bar = document.getElementById('timerBar')
-  if (bar) {
-    bar.style.width = (total ? Math.max(0, (left / total) * 100) : 0) + '%'
-    bar.classList.toggle('low', left <= 60 && total > 0)
-  }
-}, 1000)
-
 window.addEventListener('hashchange', boot)
 boot()
 

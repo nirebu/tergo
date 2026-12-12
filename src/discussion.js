@@ -71,15 +71,6 @@ function capture(st, { card, notes, actions }, people, ui) {
   </div>`
 }
 
-function timer(st) {
-  const total = st.settings.timerMinutes * 60
-  const left = Math.min(total, Math.max(0, total - Math.floor((Date.now() - st.discussStartedAt) / 1000)))
-  const text = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
-  const low = left <= 60 ? 'low' : ''
-  return `<span class="timer ${low}" id="timerText" role="timer" aria-label="Time remaining">${text}</span>
-    <div class="timerbar" aria-hidden="true"><i id="timerBar" class="${low}" style="width:${100 * left / total}%"></i></div>`
-}
-
 export function discussView(st, session, ui) {
   const { current, topics, people } = discussionRecord(st)
   const next = topics.find(topic => !topic.visited && topic !== current)
@@ -89,7 +80,6 @@ export function discussView(st, session, ui) {
     <h2 id="discussion-heading">Discussion</h2>
     ${current ? `<section class="highlight" id="highlight" aria-labelledby="current-topic">
       <div class="hl-head">Now discussing</div>
-      ${timer(st)}
       <h3 class="hl-text" id="current-topic">${esc(current.card.text)}</h3>
       ${topicMeta(st, current)}
       <div class="row topic-controls">${nextButton}<button type="button" class="ghost" data-act="clearDiscussing">Clear topic</button></div>

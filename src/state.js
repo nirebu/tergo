@@ -25,6 +25,17 @@ export const MAX_TEXT = 500
 export const MAX_NOTE = 1000
 export const MAX_NAME = 40
 
+export const TIMER_SETTINGS = {
+  weather: 'weatherMinutes',
+  assess: 'assessMinutes',
+  group: 'groupMinutes',
+  vote: 'voteMinutes',
+  discuss: 'timerMinutes',
+}
+const TIMER_DEFAULTS = { weatherMinutes: 1, assessMinutes: 5, groupMinutes: 2, voteMinutes: 2, timerMinutes: 5 }
+const TIMER_KEYS = Object.values(TIMER_SETTINGS)
+const MINUTE_MS = 60_000
+
 // Random key identifying the room's host. Lives in the state (synced to all)
 // and in the host's URL hash (#room=CODE&host=KEY) so a refreshed/reopened host
 // tab can re-claim hostId. Not a security boundary — invite links strip it.
@@ -37,7 +48,7 @@ export function newHostKey() {
 
 export function createState({ room, hostId, hostKey = null, now, name }) {
   return {
-    v: 5,
+    v: 6,
     room,
     hostId,
     hostKey,
@@ -46,7 +57,8 @@ export function createState({ room, hostId, hostKey = null, now, name }) {
     stage: 'lobby',
     peers: { [hostId]: { id: hostId, name: clampText(name, MAX_NAME) || 'Host', color: PALETTE[0], joinedAt: now } },
     departed: {},         // former peers whose contributions remain in the retro
-    settings: { votesPerPerson: 5, timerMinutes: 5, allowSelfVote: false },
+    settings: { votesPerPerson: 5, allowSelfVote: false, ...TIMER_DEFAULTS },
+    timer: null,          // {id, endsAt, pausedMs, durationMs, ready: {peerId: boolean}}
     weather: {},          // peerId -> {emoji, word, at}
     weatherRevealed: false, // host reveals the overall weather; locks all picks
     cards: [],            // {id, column, text, authorId, hidden, groupId, createdAt, editedAt}
@@ -56,7 +68,6 @@ export function createState({ room, hostId, hostKey = null, now, name }) {
     votingStarted: false, // locks grouping, including on backward navigation
     votesOpen: false,     // once true, vote counts are visible to everyone
     discussing: null,     // cardId currently highlighted
-    discussStartedAt: 0,
     discussed: [],        // unique card IDs that have been highlighted
     notes: [],            // {id, cardId|null, text, authorId, at}
     actionItems: [],      // {id, cardId|null, ownerId|null, text, authorId, done, at}
@@ -104,6 +115,11 @@ export function reidentifyPeer(state, oldId, newId) {
     } else state.votes[newId] = votes
     delete state.votes[oldId]
   }
+  const ready = state.timer?.ready
+  if (ready && Object.hasOwn(ready, oldId)) {
+    ready[newId] = ready[oldId]
+    delete ready[oldId]
+  }
   for (const card of state.cards) if (card.authorId === oldId) card.authorId = newId
   for (const note of state.notes) if (note.authorId === oldId) note.authorId = newId
   for (const item of state.actionItems) {
@@ -138,6 +154,46 @@ function canChangeBallot(state, card, peerId) {
 export function canVoteFor(state, card, peerId) {
   return canChangeBallot(state, card, peerId) &&
     (card.authorId !== peerId || state.settings.allowSelfVote) && votesRemaining(state, peerId) > 0
+}
+
+function startTimer(state, now, id) {
+  const stage = state.stage
+  const active = (stage === 'weather' && !state.weatherRevealed) ||
+    (stage === 'assess' && !state.cardsRevealed) ||
+    canGroup(state) ||
+    (stage === 'vote' && !state.votesOpen) ||
+    (stage === 'discuss' && state.discussing != null)
+  if (!active) {
+    state.timer = null
+    return
+  }
+  const durationMs = state.settings[TIMER_SETTINGS[stage]] * MINUTE_MS
+  state.timer = { id: id ?? nid(state, 't'), endsAt: now + durationMs, pausedMs: null, durationMs, ready: {} }
+}
+
+export function remainingMs(state, now) {
+  const timer = state.timer
+  return timer ? timer.pausedMs ?? Math.max(0, timer.endsAt - now) : 0
+}
+
+export function canSetReady(state, peerId) {
+  return !!state.timer && !!livePeer(state, peerId) &&
+    (state.stage !== 'weather' || Object.hasOwn(state.weather, peerId))
+}
+
+export function isReady(state, peerId) {
+  if (!canSetReady(state, peerId)) return false
+  const ready = state.timer.ready
+  if (Object.hasOwn(ready, peerId)) return ready[peerId]
+  return state.stage === 'weather' || (state.stage === 'vote' && votesRemaining(state, peerId) === 0)
+}
+
+// Undo suppresses auto-readiness until the participant submits or spends the budget again.
+function refreshAutoReady(state, peerId) {
+  const ready = state.timer?.ready
+  if (ready?.[peerId] === false && (state.stage === 'weather' || votesRemaining(state, peerId) === 0)) {
+    delete ready[peerId]
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,16 +233,19 @@ export function applyAction(state, a, ctx) {
       if (state.weatherRevealed) return false // picks are locked once revealed
       if (!WEATHERS.includes(a.emoji)) return false
       state.weather[ctx.peerId] = { emoji: a.emoji, word: clampText(a.word, 60), at: ctx.now }
+      refreshAutoReady(state, ctx.peerId)
       return true
     }
     case 'revealWeather': {
       if (!ctx.isHost || state.stage !== 'weather' || state.weatherRevealed) return false
       state.weatherRevealed = true
+      state.timer = null
       return true
     }
     case 'revealCards': {
       if (!ctx.isHost || state.stage !== 'assess' || state.cardsRevealed) return false
       state.cardsRevealed = true
+      state.timer = null
       for (const card of state.cards) card.hidden = false
       return true
     }
@@ -274,18 +333,21 @@ export function applyAction(state, a, ctx) {
       if (a.delta !== 1 || !canVoteFor(state, c, ctx.peerId)) return false
       const my = (state.votes[ctx.peerId] ||= {})
       my[c.id] = voteVal(my[c.id]) + 1
+      refreshAutoReady(state, ctx.peerId)
       return true
     }
     case 'endVote': {
       if (!ctx.isHost || state.stage !== 'vote' || state.votesOpen) return false
       state.votesOpen = true
+      state.timer = null
       return true
     }
     case 'setDiscussing': {
       if (!me || state.stage !== 'discuss') return false
       if (a.cardId !== null && !state.cards.some(c => c.id === a.cardId)) return false
+      if (state.discussing === a.cardId) return true
       state.discussing = a.cardId
-      state.discussStartedAt = a.cardId === null ? 0 : ctx.now
+      startTimer(state, ctx.now)
       if (a.cardId !== null && !state.discussed.includes(a.cardId)) state.discussed.push(a.cardId)
       return true
     }
@@ -321,21 +383,48 @@ export function applyAction(state, a, ctx) {
       state.actionItems = state.actionItems.filter(x => x.id !== a.id)
       return true
     }
+    case 'pauseTimer':
+    case 'resumeTimer':
+    case 'extendTimer': {
+      const timer = state.timer
+      if (!ctx.isHost || !me || !timer || (a.activity !== undefined && a.activity !== timer.id)) return false
+      if (a.type === 'pauseTimer') {
+        if (timer.pausedMs !== null) return false
+        timer.pausedMs = remainingMs(state, ctx.now)
+      } else if (a.type === 'resumeTimer') {
+        if (timer.pausedMs === null) return false
+        timer.endsAt = ctx.now + timer.pausedMs
+        timer.pausedMs = null
+      } else {
+        timer.durationMs += MINUTE_MS
+        if (timer.pausedMs === null) timer.endsAt = Math.max(timer.endsAt, ctx.now) + MINUTE_MS
+        else timer.pausedMs += MINUTE_MS
+      }
+      return true
+    }
+    case 'setReady': {
+      if (!canSetReady(state, ctx.peerId) || a.activity !== state.timer.id || typeof a.ready !== 'boolean') return false
+      if (isReady(state, ctx.peerId) === a.ready) return false
+      state.timer.ready[ctx.peerId] = a.ready
+      return true
+    }
     case 'setStage': {
       if (!ctx.isHost || !canVisitStage(state, a.stage)) return false
+      if (state.stage === a.stage) return true
       if (a.stage === 'vote') state.votingStarted = true
-      if (a.stage === 'done') {
-        state.discussing = null
-        state.discussStartedAt = 0
-      }
+      if (a.stage === 'done') state.discussing = null
       state.stage = a.stage
+      startTimer(state, ctx.now)
       return true
     }
     case 'updateSettings': {
       if (!ctx.isHost || (state.votesOpen && (a.votesPerPerson !== undefined || a.allowSelfVote !== undefined))) return false
+      if (state.stage !== 'lobby' && TIMER_KEYS.some(key => a[key] !== undefined)) return false
       const s = state.settings
       if (a.votesPerPerson !== undefined) s.votesPerPerson = Math.min(20, Math.max(1, a.votesPerPerson | 0))
-      if (a.timerMinutes !== undefined) s.timerMinutes = Math.min(60, Math.max(1, a.timerMinutes | 0))
+      for (const key of TIMER_KEYS) {
+        if (a[key] !== undefined) s[key] = Math.min(60, Math.max(1, a[key] | 0))
+      }
       if (a.allowSelfVote !== undefined) s.allowSelfVote = !!a.allowSelfVote
       return true
     }
@@ -380,8 +469,19 @@ export function weatherVisible(state) {
 // Match persisted v1–4 participant colors by palette position.
 const legacyColors = ['#c98a7d', '#d9b26a', '#7ba888', '#8aa5c2', '#b3a1d6', '#d48fb0', '#8fb8a8', '#b09a7d']
 
-export function migrateState(s) {
-  if (!s || typeof s !== 'object' || s.v >= 5) return s
+export function migrateState(s, now) {
+  if (!s || typeof s !== 'object' || s.v >= 6) return s
+  if ((s.v ?? 1) < 5) migrateRevealLocks(s)
+
+  s.settings = { votesPerPerson: 5, allowSelfVote: false, ...TIMER_DEFAULTS, ...s.settings }
+  const startedAt = s.stage === 'discuss' && s.discussStartedAt > 0 ? s.discussStartedAt : (now ?? Date.now())
+  delete s.discussStartedAt
+  startTimer(s, startedAt, 't0')
+  s.v = 6
+  return s
+}
+
+function migrateRevealLocks(s) {
   s.votesOpen ??= false
   s.hostKey ??= null
   s.weatherRevealed ??= false
@@ -417,8 +517,6 @@ export function migrateState(s) {
     else if (!s.cardsRevealed) s.stage = 'assess'
     else s.stage = 'vote'
   }
-  s.v = 5
-  return s
 }
 
 export function visibleCards(state, viewerId) {

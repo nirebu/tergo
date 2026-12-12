@@ -102,7 +102,7 @@ h3 { font-size: 17px; }
 
 ::selection { background: var(--accent-soft); }
 button, input, textarea, select, [role="button"] { font: inherit; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible, [role="button"]:focus-visible {
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [role="button"]:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 
@@ -205,7 +205,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent);
   border-radius: var(--radius); padding: 14px 14px 12px; box-shadow: var(--shadow);
 }
-.mast:has(.votebar) + .layout .sidebar { top: 174px; }
+.mast:has(.activity-bar) + .layout .sidebar { top: 174px; }
+.mast:has(.votebar) + .layout .sidebar { top: 226px; }
 .sidebar h3 { margin: 0 0 8px; font-family: var(--sans); font-size: 11.5px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: var(--dim); }
 .people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .people li { display: flex; align-items: center; gap: 9px; padding: 6px 8px; font-size: 14px; min-width: 0; max-width: 100%; }
@@ -323,8 +324,7 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
 .invitation p { margin: 5px 0; font-size: 14px; }
 .invitation .row { margin: 20px 0 12px; }
 .invitation .bigcode { margin: 0 12px 0 0; }
-.settings summary { cursor: pointer; color: var(--dim); font-size: 14px; }
-.settings[open] summary { margin-bottom: 12px; }
+.settings h2 { margin: 0 0 12px; }
 .settings { margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 13px 15px; background: var(--panel2); }
 .setrow {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px;
@@ -335,6 +335,13 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
 .setrow:hover .setlbl { color: var(--accent-strong); }
 .settings input[type="number"] { width: 84px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
 .settings input[type="checkbox"] { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+.durations {
+  margin: 8px 0 0; padding: 8px 0 0; border: 0; min-width: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 12px;
+}
+.durations legend { padding: 0; font-size: 14px; font-weight: 600; }
+.durations label { font-size: 13px; color: var(--dim); }
+.durations input[type="number"] { display: block; margin-top: 4px; width: 100%; text-align: left; }
 .hostbar {
   display: flex; gap: 10px; justify-content: flex-end; padding: 12px 0;
   border-top: 1px solid var(--line); margin-top: 6px;
@@ -453,6 +460,25 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
 .ghead button { padding: 5px; }
 .groupbox form { margin-bottom: 10px; }
 
+/* Shared activity clock and readiness */
+.activity-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 6px 12px; background: var(--bg); padding-top: 7px; font-size: 14px;
+}
+.clock, .readiness { display: flex; align-items: center; gap: 8px; }
+.readiness { margin-left: auto; }
+.activity-bar button { padding: 5px 10px; font-size: 13px; min-height: 34px; }
+.timer { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.timer.low, .timer.low ~ .clock-status { color: var(--danger); }
+.clock-status { color: var(--dim); font-size: 13px; }
+.ready-tag, .ready-count.complete { color: var(--accent-strong); font-weight: 600; }
+.ready-tag { margin-left: auto; font-size: 12px; }
+.ready-tag + .w { margin-left: 0; }
+.timerbar { flex: 0 0 100%; height: 3px; background: var(--line); }
+.timerbar i { display: block; height: 100%; background: var(--accent); }
+.activity-bar:has(.low) .timerbar i { background: var(--danger); }
+html:has(.activity-bar) { scroll-padding-top: 240px; }
+
 /* --- vote stage ---------------------------------------------------------------- */
 .votebar {
   display: flex; align-items: center; justify-content: center; gap: 14px;
@@ -468,14 +494,7 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
   border: 1px solid var(--accent); border-radius: var(--radius);
   padding: clamp(14px, 3vw, 24px); margin: 4px 0 12px; box-shadow: var(--shadow);
 }
-#highlight { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-#highlight > :not(.hl-head, .timer) { grid-column: 1 / -1; }
 .hl-head { font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 700; color: var(--accent-strong); }
-.highlight .timer { font-size: 24px; font-variant-numeric: tabular-nums; font-family: var(--sans); font-weight: 600; }
-.highlight .timer.low { color: var(--danger); }
-.timerbar { height: 5px; background: var(--line); margin-top: 8px; overflow: hidden; }
-.timerbar i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
-.timerbar i.low { background: var(--danger); }
 .hl-text { font-size: 26px; font-weight: 600; font-family: var(--serif); margin: 14px 0 8px; letter-spacing: -0.01em; }
 .hl-text, .queue-text, .decision-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .topic-meta { display: flex; gap: 4px 14px; align-items: baseline; flex-wrap: wrap; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
@@ -577,6 +596,13 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
   .joinpanel .nameband, .joinpanel .half { padding: 16px; }
   .landing .sub { font-size: 14px; }
   .landing .flowline { font-size: 11.5px; letter-spacing: 0; }
+  .activity-bar { gap: 4px 8px; padding-top: 4px; font-size: 13px; }
+  .activity-bar button { padding: 5px 7px; }
+  .clock, .readiness { gap: 6px; }
+  .clock { flex-wrap: wrap; }
+  .timer { font-size: 19px; }
+  .readiness:has(button) { flex: 1 0 auto; justify-content: flex-end; }
+  .clock-status:empty { display: none; }
   .votebar { padding: 6px; gap: 8px; font-size: 14px; }
   .votebar .pips { gap: 3px; }
   .votebar .pips i { width: 5px; height: 9px; }
@@ -593,8 +619,9 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
   .mast .themeswitch button { padding: 5px; }
 }
 @media (max-height: 500px) {
-  .mast { position: static; }
-  html { scroll-padding-block: 10px; }
+  .mast { display: contents; }
+  .activity-bar { position: sticky; top: 0; z-index: 20; }
+  html, html:has(.activity-bar) { scroll-padding-block: 96px 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

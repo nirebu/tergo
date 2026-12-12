@@ -19,7 +19,6 @@ function publicRecord(st) {
     votingStarted: st.votingStarted, votesOpen, votes,
     discussed: st.discussed.filter(id => cardIds.has(id)),
     discussing: cardIds.has(st.discussing) ? st.discussing : null,
-    discussStartedAt: cardIds.has(st.discussing) ? st.discussStartedAt : 0,
     notes: st.notes.filter(publicTopic), actionItems: st.actionItems.filter(publicTopic),
   }
 }
