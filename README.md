@@ -24,8 +24,8 @@ npm run serve        # http://localhost:8000
 1. **Create a room.** Pick your display name. You’re the host.
 2. **Bring the team in.** Share the invite link for instant entry, or send the
    8-character code so teammates can preview the room before joining.
-3. **Run the retro.** You move the team through the stages. Jump back anytime
-   to revisit a card or check the votes.
+3. **Run the retro.** Guide the team through each activity. You can revisit
+   earlier stages without reopening inputs or revealing anything new.
 
 > [!IMPORTANT]
 > Use the room’s **copy link** control, not your address bar. Your host URL
@@ -33,14 +33,30 @@ npm run serve        # http://localhost:8000
 
 ## Around the table
 
-| Stage | What happens |
-| :--- | :--- |
-| **01 · Weather** | Pick an emoji — it saves right away. The host reveals the overall weather, which locks everyone’s picks. |
-| **02 · Assess** | Write independently. The board keeps everyone else’s cards out of sight until the reveal. |
-| **03 · Group** | Reveal the board. Drag related cards together or let Tergo group similar ideas. |
-| **04 · Vote** | Spread votes around or stack them on one idea. Totals stay hidden until the host reveals them, which locks the votes. |
-| **05 · Discuss** | Start with the top vote. Put a card in focus, set a timer, and capture notes and actions. |
-| **06 · Summary** | Take the results with you as Markdown or JSON. |
+Each screen has one **dominant object**. Give it the most space and put the
+next meaningful action beside it. Settings, navigation and status should
+support that activity, not compete with it.
+
+| Screen | Dominant object | What to do next |
+| :--- | :--- | :--- |
+| **Landing** | Your way into the room | Enter your display name and create a room or look up an 8-character code. Only creation starts a new room. |
+| **Preview** | The team you’re joining | Check the room, stage and people before joining. An invite link skips this step. |
+| **Lobby** | The invitation | Copy the invite link or code, check who’s here, then start. Adjust settings only if needed. |
+| **Weather** | Your check-in | Pick your weather. It saves immediately. The host reveals the spread, including ties. |
+| **Assess** | Your thoughts | Write independently across four prompts. The host can see participation without reading other people’s cards. |
+| **Group** | Related ideas | Move cards into groups by menu or drag. Auto-group works on ungrouped cards only. |
+| **Vote** | Your remaining choices | Spread votes or stack them on one idea. After reveal, compare ranked results and ties. |
+| **Discuss** | The current topic and decisions | Work through the ranked queue. Capture notes, actions and owners alongside the topic. |
+| **Summary** | The agreed plan | Review commitments and discussion outcomes first, then votes, remaining ideas and team weather. Take the record with you as Markdown or JSON. |
+
+**Reveal, lock, advance.** Weather, cards and votes stay hidden from teammates
+in the interface until the host explicitly reveals each set. Revealing locks
+that input for everyone. Advancing is a separate choice. Stage navigation
+never substitutes for a reveal.
+
+**Presence is not history.** People shows who’s connected now. Leaving the
+room doesn’t erase a person’s contributions, votes or credit. Recording an
+action and taking responsibility for it are separate jobs.
 
 ### Four prompts to get people writing
 
