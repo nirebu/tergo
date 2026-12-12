@@ -119,8 +119,26 @@ test('host refresh: tab with the room host key re-claims host; wrong key stays g
   assert.equal(A2r.state.hostId, 'A2')
   assert.ok(A2r.state.peers.A2, 're-registered as a peer')
   assert.equal(A2r.state.peers.A2.name, 'Host')
+  assert.ok(!A2r.state.peers.A, 'stale pre-refresh host entry removed (no duplicate in people list)')
   await flush()
   assert.equal(sessions.B.state.hostId, 'A2', 'peer accepted the keyed re-claim')
+
+  // reopening the host link again (A3) must not add another duplicate
+  const A3r = createSession({
+    selfId: 'A3',
+    room: 'TEST1',
+    hostKey: KEY,
+    send: msg => bus.send('A3', msg),
+    now: () => 100001,
+    restore: () => JSON.parse(JSON.stringify(A2r.state)),
+    onChange() {},
+  })
+  A3r.attach()
+  await new Promise(r => setTimeout(r, 2100))
+  assert.equal(A3r.state.hostId, 'A3')
+  const hostEntries = Object.values(A3r.state.peers).filter(p => p.name === 'Host')
+  assert.equal(hostEntries.length, 1, 'exactly one host entry after repeated reopens')
+  assert.ok(!A3r.state.peers.A2, 'previous host entry removed too')
 
   // a tab with the WRONG key must not claim host
   const guest = createSession({

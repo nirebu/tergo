@@ -38,10 +38,14 @@ export function createSession({ selfId, room, hostKey = null, send, now = () => 
     const prev = state.hostId
     state.hostId = id
     state.seq++ // the re-claim is a state change; peers accept it over a transient election
+    const old = state.peers[prev]
     if (!state.peers[id]) {
-      const old = state.peers[prev]
       state.peers[id] = { id, name: old?.name || 'Host', color: old?.color || PALETTE[0], joinedAt: old?.joinedAt ?? now() }
     }
+    // The re-claim supersedes the previous host transport id (same tab
+    // refreshed/reopened): drop the stale entry or the people list grows by
+    // one duplicate name per refresh.
+    delete state.peers[prev]
     setStatus('host')
     persist(state)
     broadcast()
