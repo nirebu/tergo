@@ -1,202 +1,159 @@
-// E2E: two headless Chromium pages join the same room over real WebRTC
-// (trystero/torrent signaling via public trackers) and run a full retro.
-// Run: npm run e2e   (needs network for tracker signaling)
+// A full retro over the real Trystero mesh; public tracker/relay access required.
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import puppeteer from 'puppeteer-core'
 
 const PORT = 8129
-const BASE = `http://127.0.0.1:${PORT}`
-const CHROME = '/usr/bin/chromium'
-
-const log = (...a) => { console.log(new Date().toISOString().slice(11, 19), ...a); process.stdout.write('') }
+const BASE = `http://127.0.0.1:${PORT}/index.html`
+const LINK_TIMEOUT = 40_000
 const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: new URL('..', import.meta.url).pathname, stdio: 'ignore' })
-await new Promise(r => setTimeout(r, 800))
-log('server up')
-
-const browser = await puppeteer.launch({
-  executablePath: CHROME,
-  headless: 'new',
-  args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--js-flags=--max-old-space-size=1024'],
-})
-log('browser launched')
-
-const fail = msg => { console.error('E2E FAIL:', msg); process.exitCode = 1 }
-const ok = msg => console.log('  ✓', msg)
-const assert = (cond, msg) => { if (cond) ok(msg); else fail(msg) }
-
-async function newPage(tag) {
-  const p = await browser.newPage()
-  p.on('pageerror', e => console.error(`  [${tag} pageerror]`, e.message.slice(0, 200)))
-  p.on('console', m => { const t = m.text(); if (m.type() === 'error' || t.includes('WebSocket')) console.error(`  [${tag} console]`, t.slice(0, 160)) })
-  return p
+const wait = async (page, label, predicate, args = [], timeout = 8000) => {
+  try { await page.waitForFunction(predicate, { timeout, polling: 150 }, ...args) }
+  catch (cause) { throw new Error(`Timed out: ${label}`, { cause }) }
+  console.log('  ✓', label)
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms))
-async function waitFor(page, fn, timeout = 30000, label = '', ...args) {
-  const t0 = Date.now()
-  let n = 0
-  while (Date.now() - t0 < timeout) {
-    try {
-      const v = await page.evaluate(fn, ...args)
-      if (v) return true
-      if (++n % 10 === 0) log(`  … waiting ${label} (${Math.round((Date.now()-t0)/1000)}s)`)
-    } catch (e) { log('  evaluate error:', e.message.slice(0, 120)) }
-    await sleep(300)
-  }
-  fail(`timeout waiting: ${label}`)
-  return false
-}
+const submit = (page, action) => page.evaluate(a => window.__tergo.session.submit(a), action)
+const load = (page, url = BASE) => page.goto(url, { waitUntil: 'load' })
 
+let browser
 try {
-  log("newPage A"); const A = await newPage('A')
-  log('newPage B'); const B = await newPage('B'); log('B page made')
-  console.log("goto A"); await A.goto(BASE + '/index.html', { waitUntil: 'load' })
-  log('goto B'); await B.goto(BASE + '/index.html', { waitUntil: 'load' }); log('B loaded')
+  browser = await puppeteer.launch({
+    executablePath: '/usr/bin/chromium', headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+  })
+  async function newPage(tag) {
+    const context = await browser.createBrowserContext()
+    const page = await context.newPage()
+    page.on('pageerror', e => console.error(`[${tag}]`, e.message))
+    return page
+  }
+  const A = await newPage('A')
+  const B = await newPage('B')
+  await load(A)
+  await load(B, BASE + '#room=BAD-CODEEXTRA')
+  assert(await B.$('[role="alert"]'), 'malformed invites show an error')
+  assert.equal(await B.evaluate(() => window.__tergo.session), null)
 
-  // A creates a room
-  log('A dom:', await A.evaluate(() => document.body.innerHTML.slice(0, 120)));
-  await A.bringToFront(); await A.type('#nameInput', 'Alice'); log('typed name')
+  await A.bringToFront()
+  await A.type('#nameInput', 'Alice')
   await A.click('form[data-form="createRoom"] button')
-  const created = await waitFor(A, () => window.__tergo?.ui?.room?.length === 8, 10000, 'room created')
+  await wait(A, 'Alice created a room with her entered name', () => {
+    const { session, ui } = window.__tergo
+    return ui.room?.length === 8 && session.status === 'host' && session.state.peers[session.selfId]?.name === 'Alice'
+  })
   const room = await A.evaluate(() => window.__tergo.ui.room)
-  assert(created && !!room, `A created room ${room}`)
+  const invite = BASE + '#room=' + room
+  const firstHost = await A.evaluate(() => window.__tergo.session.selfId)
+  assert(await A.evaluate(() => new URLSearchParams(location.hash.slice(1)).has('host')), 'host URL includes recovery key')
 
-  // B joins with the code (drive via the app handle to avoid background-tab click hangs)
-  log('B joining room', room)
-  await B.evaluate(r => { window.__tergo.start(r); window.__tergo.session.submit({ type: 'setName', name: 'Bob' }) }, room)
-  log('B join submitted')
+  await B.bringToFront()
+  await B.type('#nameInput', 'Bob')
+  await B.type('form[data-form="joinCode"] input[data-draft="joinCode"]', room)
+  const preview = async () => {
+    await B.click('form[data-form="joinCode"] button')
+    await wait(B, 'code preview shows Alice and the current stage', () => {
+      const panel = document.querySelector('.preview-card')
+      return panel?.innerText.includes('Alice') && panel.innerText.includes('Lobby') &&
+        !panel.querySelector('[data-act="confirmJoin"]').disabled
+    }, [], LINK_TIMEOUT)
+    assert.deepEqual(await A.evaluate(() => Object.values(window.__tergo.session.state.peers).map(peer => peer.name)), ['Alice'])
+  }
+  await preview()
+  await B.click('[data-act="cancelPreview"]')
+  await wait(B, 'Back leaves preview without joining', () => !!document.querySelector('.joinpanel') && !window.__tergo.session)
+  await preview()
+  await B.click('[data-act="confirmJoin"]')
+  await wait(A, 'Alice sees Bob only after he confirms', () => Object.values(window.__tergo.session.state.peers).some(peer => peer.name === 'Bob'))
+  await wait(B, 'Bob enters the existing room', () => {
+    const { session, ui } = window.__tergo
+    return !ui.preview && session.status === 'peer' && !!document.querySelector('.sidebar') && session.state?.peers[session.selfId]?.name === 'Bob'
+  })
+  const bob = await B.evaluate(() => window.__tergo.session.selfId)
 
-  // both should see 2 participants (WebRTC connect via trackers can take a few seconds)
-  const peers2 = await waitFor(A, () => Object.keys(window.__tergo.session.state?.peers || {}).length === 2, 120000, 'A sees 2 peers')
-  await waitFor(B, () => Object.keys(window.__tergo.session.state?.peers || {}).length === 2, 120000, 'B sees 2 peers')
-  assert(peers2, 'both peers see each other (P2P connected)')
-  const bIsPeer = await B.evaluate(() => window.__tergo.session.status)
-  assert(bIsPeer === 'peer', `B is a peer (status=${bIsPeer})`)
+  const stage = async name => {
+    await submit(A, { type: 'setStage', stage: name })
+    await wait(B, `Bob sees the ${name} stage`, name => window.__tergo.session.state.stage === name, [name])
+  }
+  await stage('weather')
+  await submit(A, { type: 'setWeather', emoji: '☀️' })
+  await submit(B, { type: 'setWeather', emoji: '🌧️' })
+  await wait(A, 'both check-ins synced', () => Object.keys(window.__tergo.session.state.weather).length === 2)
+  await submit(A, { type: 'revealWeather' })
+  await wait(B, 'weather reveal shows both tied outcomes', () => {
+    const overall = document.querySelector('.weather-overall')?.textContent
+    return window.__tergo.session.state.weatherRevealed &&
+      overall?.includes('Tied') && overall.includes('☀️') && overall.includes('🌧️')
+  })
+  await stage('assess')
 
-  // set names
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setName', name: 'Alice' }))
-  await B.evaluate(() => window.__tergo.session.submit({ type: 'setName', name: 'Bob' }))
-  await waitFor(A, () => Object.values(window.__tergo.session.state.peers).some(p => p.name === 'Bob'), 10000, 'names synced')
+  await submit(A, { type: 'addCard', column: 'well', text: 'deploy broke on friday' })
+  await submit(B, { type: 'addCard', column: 'notwell', text: 'friday deploy broke again' })
+  await wait(A, 'both authors submitted a card', () => window.__tergo.session.state.cards.length === 2)
+  assert(await A.evaluate(() => !document.querySelector('#view').textContent.includes('friday deploy broke again')), 'private card text is hidden in the assessment UI')
+  assert.equal(await submit(A, { type: 'setStage', stage: 'group' }), false)
+  await submit(A, { type: 'revealCards' })
+  await wait(B, 'card reveal synced without changing the stage', () => {
+    const st = window.__tergo.session.state
+    return st.cardsRevealed && st.cards.every(card => !card.hidden) && st.stage === 'assess'
+  })
+  assert.equal(await B.$('.card .tools'), null, 'revealing cards removes editing tools from Assess')
+  await stage('group')
+  assert.equal(await B.$('.card .tools'), null, 'grouping does not restore card editing tools')
+  await submit(A, { type: 'autoGroup' })
+  await wait(B, 'similar cards cluster on both peers', () => window.__tergo.session.state.groups.length === 1)
 
-  // host refreshes the page — the host key in the URL must re-identify A as host
-  const hostKeyBefore = await A.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('host'))
-  assert(!!hostKeyBefore, 'host URL carries a host key')
-  const invite = await A.evaluate(() => location.origin + location.pathname + '#room=' + window.__tergo.ui.room)
-  assert(!invite.includes('host='), 'invite-style URL has no host key')
+  await stage('vote')
+  const [aliceCard, bobCard] = await A.evaluate(() => window.__tergo.session.state.cards.map(c => c.id))
+  await submit(A, { type: 'castVote', cardId: bobCard, delta: 1 })
+  await submit(A, { type: 'castVote', cardId: bobCard, delta: 1 })
+  await submit(B, { type: 'castVote', cardId: aliceCard, delta: 1 })
+  await wait(B, 'each vote synced once, including stacked votes', (alice, bob, onAlice, onBob) => {
+    const st = window.__tergo.session.state
+    return st.votes[alice]?.[onBob] === 2 && st.votes[bob]?.[onAlice] === 1 && !st.votesOpen
+  }, [firstHost, bob, aliceCard, bobCard])
+  await submit(A, { type: 'endVote' })
+  await wait(B, 'vote reveal synced', () => window.__tergo.session.state.votesOpen)
+  assert.equal(await submit(A, { type: 'castVote', cardId: bobCard, delta: 1 }), false)
+  await stage('discuss')
+  await submit(A, { type: 'setDiscussing', cardId: bobCard })
+  await wait(B, 'discussion focus synced', id => window.__tergo.session.state.discussing === id, [bobCard])
+  await submit(B, { type: 'addNote', cardId: bobCard, text: 'Agree on the follow-up' })
+  await submit(B, { type: 'addActionItem', cardId: bobCard, ownerId: firstHost, text: 'add smoke test after deploys' })
+  await wait(A, 'notes and commitment synced', () => {
+    const st = window.__tergo.session.state
+    return st.notes.length === 1 && st.actionItems.length === 1
+  })
+
   await A.reload({ waitUntil: 'load' })
-  const rehosted = await waitFor(A, () => window.__tergo.session?.status === 'host', 25000, 'A host again after reload')
-  assert(rehosted, 'host re-identified via URL host key after refresh')
-  const aSelf = await A.evaluate(() => window.__tergo.session.selfId)
-  await waitFor(B, id => window.__tergo.session.state.hostId === id, 25000, 'B sees A as host again', aSelf)
-  await waitFor(B, () => Object.keys(window.__tergo.session.state.peers).length === 2, 25000, 'ghost peer cleaned up')
-
-  // A (host) advances: lobby -> weather
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'weather' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'weather', 10000, 'stage=weather on B')
-
-  // weather check-in from both
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setWeather', emoji: '☀️', word: 'smooth' }))
-  await B.evaluate(() => window.__tergo.session.submit({ type: 'setWeather', emoji: '🌧️', word: 'rainy' }))
-  await waitFor(A, () => Object.keys(window.__tergo.session.state.weather).length === 2, 10000, 'weather synced')
-
-  // host reveals the weather: syncs to B and locks everyone's picks
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'revealWeather' }))
-  await waitFor(B, () => window.__tergo.session.state.weatherRevealed === true, 10000, 'reveal synced to B')
-  await B.evaluate(() => window.__tergo.session.submit({ type: 'setWeather', emoji: '☀️' }))
-  await sleep(500)
-  const bWeather = await B.evaluate(() => window.__tergo.session.state.weather[window.__tergo.session.selfId]?.emoji)
-  assert(bWeather === '🌧️', `picks locked after reveal (B's weather is ${bWeather})`)
-
-  // -> assess
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'assess' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'assess', 10000, 'stage=assess')
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'addCard', column: 'well', text: 'deploy broke on friday' }))
-  await B.evaluate(() => window.__tergo.session.submit({ type: 'addCard', column: 'notwell', text: 'friday deploy broke again' }))
-  await sleep(500)
-  // privacy: A sees only own card in assess
-  const aSees = await A.evaluate(() => window.__tergo.session.state.cards.filter(c => !c.hidden || c.authorId === window.__tergo.session.selfId).length)
-  assert(aSees === 1, `A sees only own hidden card during assess (sees ${aSees})`)
-
-  // -> group: reveal
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'group' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'group' && window.__tergo.session.state.cards.every(c => !c.hidden), 10000, 'revealed on B')
-  const bSees = await B.evaluate(() => window.__tergo.session.state.cards.length)
-  assert(bSees === 2, `B sees both cards after reveal (sees ${bSees})`)
-
-  // auto-group (host): the two cards share tokens -> should cluster
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'autoGroup' }))
-  const grpOk = await waitFor(B, () => window.__tergo.session.state.groups.length === 1, 30000, 'auto-group on B')
-  assert(grpOk, 'auto-group clustered the two similar cards')
-
-  // -> vote
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'vote' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'vote', 10000, 'stage=vote')
-  const bobCard = await B.evaluate(() => window.__tergo.session.state.cards.find(c => c.text.includes('broke again')).id)
-  const aliceCard = await A.evaluate(() => window.__tergo.session.state.cards.find(c => c.text.includes('broke on friday')).id)
-  await A.evaluate(id => window.__tergo.session.submit({ type: 'castVote', cardId: id, delta: 1 }), bobCard)
-  // stack a second vote on the same card — allowed
-  await A.evaluate(id => window.__tergo.session.submit({ type: 'castVote', cardId: id, delta: 1 }), bobCard)
-  await B.evaluate(id => window.__tergo.session.submit({ type: 'castVote', cardId: id, delta: 1 }), aliceCard)
-  const votesOk = await waitFor(A, () => {
+  await wait(A, 'Alice reclaims the room after refreshing', () => window.__tergo.session?.status === 'host', [], LINK_TIMEOUT)
+  const refreshed = await A.evaluate(() => window.__tergo.session.selfId)
+  assert.notEqual(refreshed, firstHost)
+  await wait(B, 'refresh keeps both names, attribution, votes and commitment owner', (id, oldId, bob, aliceCard, bobCard) => {
     const st = window.__tergo.session.state
-    return Object.values(st.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 3
-  }, 20000, 'all three votes counted')
-  assert(votesOk, 'votes synced across peers (3 total incl. stacked vote, no duplicates)')
-  // votes stay private until the host reveals them — even though both voted
-  const vis = await B.evaluate(() => {
+    return st.hostId === id && Object.keys(st.peers).length === 2 && !st.peers[oldId] && !st.departed[oldId] &&
+      st.peers[id]?.name === 'Alice' && st.peers[bob]?.name === 'Bob' && st.weather[id]?.emoji === '☀️' &&
+      st.cards.find(c => c.id === aliceCard)?.authorId === id && st.votes[id]?.[bobCard] === 2 && st.actionItems[0]?.ownerId === id
+  }, [refreshed, firstHost, bob, aliceCard, bobCard], LINK_TIMEOUT)
+
+  await load(B, 'about:blank')
+  await wait(A, 'Bob leaves People but his records remain', (id, card) => {
     const st = window.__tergo.session.state
-    const peers = Object.keys(st.peers)
-    const all = peers.every(pid => Object.values(st.votes[pid] || {}).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0) > 0)
-    return { all, open: st.votesOpen, stage: st.stage }
-  })
-  assert(vis.all, 'both participants have voted (allVoted)')
-  assert(vis.open === false, 'votes stay private until the host reveals (votesOpen still false)')
-
-  // host reveals the votes: syncs to B and locks everyone's votes
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'endVote' }))
-  await waitFor(B, () => window.__tergo.session.state.votesOpen === true, 10000, 'vote reveal synced to B')
-  await B.evaluate(id => window.__tergo.session.submit({ type: 'castVote', cardId: id, delta: 1 }), bobCard)
-  await sleep(500)
-  const totalAfterLock = await B.evaluate(() => Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0))
-  assert(totalAfterLock === 3, `votes locked after reveal (still ${totalAfterLock} total)`)
-
-  // -> discuss: top card highlighted
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'discuss' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'discuss', 10000, 'stage=discuss')
-  await A.evaluate(id => window.__tergo.session.submit({ type: 'setDiscussing', cardId: id }), bobCard)
-  const discOk = await waitFor(B, id => window.__tergo.session.state.discussing === id, 30000, 'discussing highlighted on B', bobCard)
-  assert(discOk, 'discussion highlight synced')
-  const top = await A.evaluate(() => {
-    const st = window.__tergo.session.state
-    const cnt = id => Object.values(st.votes).reduce((n, v) => n + (typeof v[id] === 'number' ? v[id] : (v[id] ? 1 : 0)), 0)
-    const sorted = [...st.cards].sort((a, b) => cnt(b.id) - cnt(a.id))
-    return sorted[0].text
-  })
-  assert(top.includes('broke'), `top card by votes = "${top}"`)
-
-  // host jumps back to the vote stage for consultation, then forward again
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'vote' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'vote', 10000, 'back to vote on B')
-  assert(await B.evaluate(() => window.__tergo.session.state.stage === 'vote'), 'host moved retro back to vote stage')
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'discuss' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'discuss', 10000, 'forward to discuss again')
-
-  // action item + note
-  await B.evaluate(() => window.__tergo.session.submit({ type: 'addActionItem', text: 'add smoke test after deploys' }))
-  assert(await waitFor(A, () => window.__tergo.session.state.actionItems.length === 1, 20000, 'action item on A'), 'action item synced to A exactly once')
-
-  // -> done + summary export
-  await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'done' }))
-  await waitFor(B, () => window.__tergo.session.state.stage === 'done', 10000, 'stage=done')
-  const summaryText = await A.evaluate(() => document.querySelector('.summary')?.innerText || '')
-  const md = await A.evaluate(() => window.__tergo.exportMd())
-  assert(summaryText.includes('smoke test'), 'summary shows action item')
-  assert(summaryText.includes('friday') || summaryText.includes('broke'), 'summary shows cards')
-  assert(md.includes('# Team retro') && md.includes('smoke test') && md.includes('🌧️'), 'markdown export complete')
-  ok('summary stage renders with action items')
-
-  await A.close(); await B.close()
+    return !st.peers[id] && st.departed[id]?.name === 'Bob' && st.weather[id]?.emoji === '🌧️' &&
+      st.votes[id]?.[card] === 1 && st.actionItems[0]?.authorId === id && st.notes[0]?.authorId === id
+  }, [bob, aliceCard], LINK_TIMEOUT)
+  await load(B, invite)
+  await wait(B, 'invite auto-joins with saved display name and no preview', () => {
+    const { session, ui } = window.__tergo
+    return !ui.preview && session?.status === 'peer' && session.state?.peers[session.selfId]?.name === 'Bob'
+  }, [], LINK_TIMEOUT)
+  await stage('done')
+  const summary = await A.$eval('.summary .actionitems', el => el.innerText)
+  assert(summary.includes('smoke test'), 'summary shows the commitment')
+  assert.match(summary, /Owner:\s*Alice\s*·\s*Recorded by Bob/)
+  const markdown = await A.evaluate(() => window.__tergo.exportMd())
+  assert(markdown.includes('smoke test') && markdown.includes('🌧️') && markdown.includes('Bob'), 'export preserves the record')
+  console.log('E2E: all good')
 } finally {
-  await browser.close()
+  await browser?.close()
   server.kill()
 }
-console.log(process.exitCode ? 'E2E: FAILURES' : 'E2E: all good')

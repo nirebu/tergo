@@ -1,111 +1,156 @@
 // Bootstrap: hash routing (#room=CODE), network, session, UI, persistence, timer.
-import { connect, roomCode } from './net.js'
+import { connect, isRoomCode, roomCode } from './net.js'
 import { createSession } from './protocol.js'
-import { newHostKey } from './state.js'
+import { MAX_NAME, newHostKey } from './state.js'
 import { renderApp, bindUI, readTheme, applyTheme } from './ui.js'
 import { toMarkdown } from './export.js'
 
 const root = document.getElementById('app')
-const ui = { room: null, drafts: {}, editingCard: null, editingGroup: null, preview: null, theme: readTheme() }
+const NAME_KEY = 'tergo:name'
+const ui = { room: null, drafts: { name: localStorage.getItem(NAME_KEY) || '' }, editingCard: null, editingGroup: null, preview: null, theme: readTheme(), invalidInvite: false }
 let session = null
 let net = null
+const closing = new Map()
 
-applyTheme(ui.theme) // keep <html data-theme> in sync with the saved choice
-
-const NAME_KEY = 'tergo:name'
-ui.drafts.name = localStorage.getItem(NAME_KEY) || ''
+applyTheme(ui.theme)
 
 const persistKey = room => 'tergo:state:' + room
-
-function start(room, hostKey = null) {
-  if (session) session.destroy()
-  if (net) net.leave()
-  ui.room = room
-  hostKey = hostKey || newHostKey() // every tab gets a key; only the room's key claims host
-  const params = new URLSearchParams()
-  params.set('room', room)
-  params.set('host', hostKey)
-  history.replaceState(null, '', '#' + params.toString())
-
-  session = createSession({
-    selfId: null, // set below once transport exists
-    room,
-    hostKey,
-    send: msg => net.send(msg),
-    restore: () => { try { return JSON.parse(localStorage.getItem(persistKey(room))) } catch { return null } },
-    persist: st => { try { localStorage.setItem(persistKey(room), JSON.stringify(st)) } catch {} },
-    onChange: () => { syncUrl(); renderApp(root, session, ui) },
-    onStatus: () => { syncUrl(); renderApp(root, session, ui) },
-  })
-
-  net = connect(room, {
-    onMessage: (m, p) => session.onMessage(m, p),
-    onPeerJoin: p => session.onPeerJoin(p),
-    onPeerLeave: p => session.onPeerLeave(p),
-  })
-  session.selfId = net.selfId
-  session.attach()
-  renderApp(root, session, ui)
+function keyFor(room) {
+  const key = 'tergo:member:' + room
+  try {
+    const saved = sessionStorage.getItem(key)
+    if (saved) return saved
+    const memberKey = newHostKey()
+    sessionStorage.setItem(key, memberKey)
+    return memberKey
+  } catch { return null }
 }
 
-// Keep the host key in the URL exactly while this tab is the host, so a
-// refresh/reopen re-identifies as host. Guests' URLs get it stripped (and the
-// invite link never carries it — see copyLink in ui.js).
-function syncUrl() {
-  const st = session?.state
-  if (!st) return
-  const params = new URLSearchParams(location.hash.slice(1))
-  const want = session.status === 'host' && st.hostKey ? st.hostKey : null
-  if ((params.get('host') || null) !== want) {
-    if (want) params.set('host', want)
-    else params.delete('host')
-    history.replaceState(null, '', '#' + params.toString())
+function writeRoute(room, hostKey) {
+  let hash = ''
+  if (room) {
+    const params = new URLSearchParams({ room })
+    if (hostKey) params.set('host', hostKey)
+    hash = '#' + params.toString()
   }
+  if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash)
+}
+
+function stop() {
+  session?.destroy()
+  if (net) {
+    const room = session.room
+    // Trystero caches room instances until both transports finish leaving.
+    const done = net.leave().finally(() => closing.delete(room))
+    closing.set(room, done)
+  }
+  session = net = null
+}
+
+function start(room, hostKey = null, options = {}) {
+  if (!isRoomCode(room)) return
+  stop()
+  const { name = ui.drafts.name, create = false, preview = false } = options
+  ui.room = room
+  ui.preview = preview ? { code: room, name } : null
+  ui.invalidInvite = false
+  ui.editingCard = ui.editingGroup = null
+  ui.drafts = { name: ui.drafts.name, joinCode: ui.drafts.joinCode }
+  writeRoute(preview ? null : room, hostKey)
+
+  let transport
+  const repaint = () => {
+    if (session !== current) return
+    if (!ui.preview && current.state) {
+      writeRoute(room, current.status === 'host' ? current.state.hostKey : null)
+    }
+    renderApp(root, current, ui)
+  }
+  const current = createSession({
+    selfId: null,
+    room, hostKey, memberKey: keyFor(room), name, create, preview,
+    send: (msg, target) => transport.send(msg, target),
+    restore: () => { try { return JSON.parse(localStorage.getItem(persistKey(room))) } catch { return null } },
+    persist: st => { try { localStorage.setItem(persistKey(room), JSON.stringify(st)) } catch {} },
+    onChange: repaint,
+    onStatus: status => { if (!current.state || status === 'host-left') repaint() },
+  })
+  session = current
+  function openTransport() {
+    if (session !== current) return
+    transport = net = connect(room, {
+      onMessage: current.onMessage,
+      onPeerJoin: current.onPeerJoin,
+      onPeerLeave: current.onPeerLeave,
+    })
+    current.selfId = net.selfId
+    current.attach()
+  }
+  const pending = closing.get(room)
+  if (pending) pending.then(openTransport)
+  else openTransport()
+  repaint()
 }
 
 function boot() {
   const params = new URLSearchParams(location.hash.slice(1))
-  const room = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
-  const hostKey = params.get('host') || null
-  if (room) start(room, hostKey)
-  else { ui.room = null; renderApp(root, session, ui) }
+  const room = params.get('room')
+  const hostKey = params.get('host')
+  if (isRoomCode(room) && params.getAll('room').length === 1 &&
+      (!params.has('host') || (params.getAll('host').length === 1 && /^[ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{20}$/.test(hostKey)))) {
+    start(room, hostKey)
+    return
+  }
+  stop()
+  ui.room = ui.preview = null
+  ui.invalidInvite = params.has('room') || params.has('host')
+  if (ui.invalidInvite) writeRoute(null)
+  renderApp(root, session, ui)
+}
+
+function rememberName(name) {
+  const saved = String(name ?? '').trim().slice(0, MAX_NAME)
+  ui.drafts.name = saved
+  localStorage.setItem(NAME_KEY, saved)
+  return saved
 }
 
 const hooks = {
   createRoom(name) {
-    localStorage.setItem(NAME_KEY, name)
-    ui.drafts.name = name
-    start(roomCode(), newHostKey())
-    session.submit({ type: 'setName', name })
+    start(roomCode(), newHostKey(), { name: rememberName(name), create: true })
   },
   joinRoom(code, name) {
-    if (!code) return
-    localStorage.setItem(NAME_KEY, name)
-    ui.drafts.name = name
-    // mezzanine first: peek at the room (who's in, what stage) before joining
-    ui.preview = { code, name }
-    start(code) // fresh random key; claims host only if this tab created the room
+    if (isRoomCode(code)) start(code, null, { name: rememberName(name), preview: true })
+  },
+  confirmJoin() {
+    if (!ui.preview || !session.state) return
+    ui.preview = null
+    writeRoute(ui.room)
+    session.confirmJoin()
   },
   cancelPreview() {
-    if (session) session.destroy()
-    if (net) net.leave()
-    session = null; net = null
-    ui.room = null; ui.preview = null
-    history.replaceState(null, '', location.pathname + location.search)
+    stop()
+    ui.room = ui.preview = null
+    ui.invalidInvite = false
+    writeRoute(null)
     renderApp(root, session, ui)
+  },
+  saveName(name) {
+    ui.drafts.profileName = rememberName(name)
+    session?.submit({ type: 'setName', name: ui.drafts.name })
   },
 }
 
-// UI-facing facade over the session (bindUI expects this shape)
+// UI-facing facade over the current session.
 const facade = {
-  get state() { return session?.state },
+  get state() { return session?.state ?? null },
   get status() { return session?.status || 'connecting' },
   get selfId() { return session?.selfId },
   submit: a => session?.submit(a),
 }
 bindUI(root, facade, ui, hooks)
 
-// discussion timer tick (updates only the timer text, no full re-render)
+// Discussion timer tick (updates only the timer text, no full re-render).
 setInterval(() => {
   const st = session?.state
   const el = document.getElementById('timerText')
@@ -126,10 +171,10 @@ setInterval(() => {
 window.addEventListener('hashchange', boot)
 boot()
 
-// debug/testing handle
+// Debug/testing handle. start is a lookup, not a way to create a room.
 window.__tergo = {
   get session() { return session },
   get ui() { return ui },
-  start,
-  exportMd: () => (session?.state ? toMarkdown(session.state) : ''),
+  start: (room, hostKey) => start(room, hostKey),
+  exportMd: () => (session?.state?.settings ? toMarkdown(session.state) : ''),
 }
