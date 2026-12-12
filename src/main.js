@@ -2,13 +2,15 @@
 import { connect, roomCode } from './net.js'
 import { createSession } from './protocol.js'
 import { newHostKey } from './state.js'
-import { renderApp, bindUI } from './ui.js'
+import { renderApp, bindUI, readTheme, applyTheme } from './ui.js'
 import { toMarkdown } from './export.js'
 
 const root = document.getElementById('app')
-const ui = { room: null, drafts: {}, weatherEmoji: null, editingCard: null, editingGroup: null, preview: null }
+const ui = { room: null, drafts: {}, weatherEmoji: null, editingCard: null, editingGroup: null, preview: null, theme: readTheme() }
 let session = null
 let net = null
+
+applyTheme(ui.theme) // keep <html data-theme> in sync with the saved choice
 
 const NAME_KEY = 'tergo:name'
 ui.drafts.name = localStorage.getItem(NAME_KEY) || ''

@@ -1,5 +1,7 @@
 /* tergo — "calm paper" theme. Warm light theme by default, deep warm dark via
-   prefers-color-scheme. All components key off the variables below. */
+   prefers-color-scheme or a forced data-theme="dark" from the theme switcher
+   (data-theme="light" pins light even on dark OSes). All components key off
+   the variables below. */
 :root {
   --bg: #f3efe6;
   --bg-glow: #faf7ef;
@@ -22,8 +24,28 @@
   --sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
+/* forced dark via the theme switcher — keep in sync with the media block below */
+:root[data-theme="dark"] {
+  --bg: #191712;
+    --bg-glow: #201d17;
+    --panel: #24211a;
+    --panel2: #2c2820;
+    --line: #3b352a;
+    --line-strong: #4d4636;
+    --text: #ece6d8;
+    --dim: #a79e8a;
+    --accent: #8fb996;
+    --accent-strong: #a5c9ac;
+    --accent-soft: #26301f;
+    --accent-ink: #131a12;
+    --danger: #d08a76;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.30);
+    --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.45);
+    color-scheme: dark;
+}
+/* system dark: follows the OS unless the switcher forced light */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #191712;
     --bg-glow: #201d17;
     --panel: #24211a;
@@ -92,6 +114,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [role="button
 .roomchip b { letter-spacing: 2.5px; font-size: 14px; }
 .roomchip button { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 0; }
 .roomchip button:hover { color: var(--accent-strong); background: var(--accent-soft); }
+
+/* theme switcher: 3-step segmented control (light / system / dark), square */
+.themeswitch {
+  display: flex; margin-left: auto;
+  background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 0; box-shadow: var(--shadow);
+}
+.themeswitch button {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: none; border-radius: 0; cursor: pointer;
+  color: var(--dim); padding: 5px 11px; font-size: 12px; font-weight: 600;
+}
+.themeswitch button + button { border-left: 1px solid var(--line); }
+.themeswitch button:hover { color: var(--accent-strong); background: var(--accent-soft); }
+.themeswitch button.on { background: var(--accent); color: var(--accent-ink); }
+.themeswitch button.on:hover { background: var(--accent-strong); color: var(--accent-ink); }
+.themeswitch .ticon { font-size: 13px; line-height: 1; }
 .peers { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .chip {
   display: inline-flex; align-items: center; gap: 7px;
@@ -185,7 +224,7 @@ button.ghost { background: none; border-color: transparent; color: var(--dim); }
 button.ghost:hover { color: var(--text); background: var(--panel2); border-color: transparent; }
 
 /* --- landing --------------------------------------------------------------- */
-.landing { text-align: center; padding-top: 56px; }
+.landing { text-align: center; padding-top: 38px; }
 .landing h1 {
   font-size: clamp(52px, 9vw, 84px); margin: 0 0 14px; letter-spacing: -2px; line-height: 1;
   background: linear-gradient(120deg, var(--text) 55%, var(--accent-strong));

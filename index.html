@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tergo — serverless team retro</title>
   <link rel="icon" type="image/svg+xml" href="tergo.svg">
+  <script>
+    // apply the saved color theme before first paint (no flash of the wrong scheme)
+    try { document.documentElement.dataset.theme = localStorage.getItem('tergo:theme') || 'system' }
+    catch { document.documentElement.dataset.theme = 'system' }
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>

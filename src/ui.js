@@ -26,6 +26,23 @@ const colDef = id => COLUMNS.find(c => c.id === id)
 const peerName = (st, id) => st.peers[id]?.name || 'someone'
 const isHost = (session) => session.state?.hostId === session.selfId
 
+// --- color theme (light / system / dark), persisted locally -----------------
+export const THEME_KEY = 'tergo:theme'
+export const THEMES = [
+  { id: 'light', icon: '☀', label: 'Light' },
+  { id: 'system', icon: '◐', label: 'System' },
+  { id: 'dark', icon: '☾', label: 'Dark' },
+]
+export function readTheme() { try { return localStorage.getItem(THEME_KEY) || 'system' } catch { return 'system' } }
+export function applyTheme(t) { document.documentElement.dataset.theme = t }
+
+// 3-step segmented switch; data-theme on <html> drives the CSS (see styles.css)
+function themeSwitch(ui) {
+  return `<div class="themeswitch" role="group" aria-label="Color theme">${THEMES.map(t =>
+    `<button data-act="setTheme" data-theme="${t.id}" class="${ui.theme === t.id ? 'on' : ''}" aria-pressed="${ui.theme === t.id}" title="${t.label} theme"><span class="ticon" aria-hidden="true">${t.icon}</span>${t.label}</button>`
+  ).join('')}</div>`
+}
+
 // ---------------------------------------------------------------------------
 // Full re-render on every state change. To keep typing smooth when a peer's
 // update lands mid-edit, capture focus + caret + scroll before replacing the
@@ -56,6 +73,7 @@ function renderRoom(root, session, ui) {
         <button data-act="copyCode" title="Copy room code" aria-label="Copy room code">copy</button>
         <button data-act="copyLink" title="Copy invite link" aria-label="Copy invite link">link</button>
       </div>
+      ${themeSwitch(ui)}
       ${st ? stepper(st, session) : ''}
     </header>
     <div class="layout">
@@ -112,6 +130,7 @@ function peerChips(st, session) {
 // --- landing ---------------------------------------------------------------
 function renderLanding(root, ui) {
   root.innerHTML = `
+    <header class="topbar">${themeSwitch(ui)}</header>
     <main class="landing">
       <h1>tergo</h1>
       <p class="sub">Calm, staged team retrospectives — humans at the center.<br>
@@ -148,6 +167,7 @@ function renderPreview(root, session, ui) {
   const p = ui.preview
   const others = st ? Object.values(st.peers).filter(x => x.id !== session.selfId) : []
   root.innerHTML = `
+    <header class="topbar">${themeSwitch(ui)}</header>
     <main class="landing preview">
       <h1 class="preview-mark">tergo</h1>
       <div class="panel preview-card">
@@ -473,6 +493,11 @@ export function bindUI(root, session, ui, hooks) {
     const act = el.dataset.act
     const st = session.state
     switch (act) {
+      case 'setTheme':
+        ui.theme = el.dataset.theme
+        try { localStorage.setItem(THEME_KEY, ui.theme) } catch {}
+        applyTheme(ui.theme)
+        break
       case 'copyCode': copyText(ui.room); flash(el, '✓ copied'); break
       case 'copyLink': // invite link: room code only, never the host key
         copyText(location.origin + location.pathname + '#room=' + ui.room); flash(el, '✓ copied'); break

@@ -17,8 +17,12 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
 ## UI / design guidelines
 
 - **Theme**: warm "calm paper". All colors come from the CSS variables in
-  `styles.css` (`:root`, overridden under `prefers-color-scheme: dark`).
-  Never hardcode colors in markup or JS; dark mode must work via variables.
+  `styles.css` (`:root`, overridden under `prefers-color-scheme: dark` or a
+  forced `:root[data-theme="dark"]`; `data-theme="light"` pins light even on a
+  dark OS). Never hardcode colors in markup or JS; dark mode must work via
+  variables. The light/system/dark switch persists to `localStorage`
+  (`tergo:theme`) and is applied pre-paint by the inline script in
+  `index.html`.
 - **Straight lines only — no curved anything.** `--radius` and `--radius-sm`
   are `0px` and every `border-radius` in `styles.css` is `0`: panels, cards,
   the people sidebar, columns, buttons, chips, stepper pills, inputs, tags,
@@ -37,8 +41,10 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
   current stage (label + static stepper), and who is already in the room
   (participant chips with host tag + weather) before committing. Invite links
   (`#room=CODE` in the URL hash) auto-join without the mezzanine.
-- **Top bar holds only**: brand, room-code chip (copy/link), and the stage
-  stepper. Connected users live in a **right sidebar** (`.sidebar`, "People"
+- **Top bar holds only**: brand, room-code chip (copy/link), the light/system/
+  dark theme switch (`.themeswitch`, also at the top of the landing and
+  mezzanine screens), and the stage stepper. Connected users live in a
+  **right sidebar** (`.sidebar`, "People"
   list + connection status) on wide screens (≥1000px); on narrow screens the
   sidebar collapses to a horizontal chip strip above the stage view.
 - **Name field semantics**: "set name" always sets *your own display name*

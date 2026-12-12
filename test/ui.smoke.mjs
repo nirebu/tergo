@@ -55,6 +55,9 @@ try {
   assert(await page.$('.joinpanel .kicker') === null, 'no curved eyebrow kickers')
   assert((await page.$eval('.joinpanel', el => getComputedStyle(el).borderRadius)) === '0px', 'landing card is sharp-cornered (straight top rule)')
   assert((await page.$eval('.joinpanel .half button', el => getComputedStyle(el).borderRadius)) === '0px', 'landing CTAs are square')
+  assert((await page.$$('.topbar .themeswitch button')).length === 3, 'theme switch shows 3 steps at the top of the landing')
+  assert(await page.$eval('.themeswitch button[data-theme="system"]', el => el.classList.contains('on')), 'system is the default theme step')
+  assert((await page.$eval('.themeswitch button[data-theme="dark"]', el => getComputedStyle(el).borderRadius)) === '0px', 'theme switch is square')
   await page.screenshot({ path: `${SHOTS}/1-landing.png` })
 
   // join by code -> mezzanine preview
@@ -77,6 +80,7 @@ try {
   assert((await page.$eval('button', el => getComputedStyle(el).borderRadius)) === '0px', 'buttons are square')
   assert((await page.$$('.sidebar .people li')).length >= 1, 'sidebar lists connected people')
   assert(await page.$('.topbar .peers') === null, 'top bar no longer holds the people chips')
+  assert(await page.$('.topbar .themeswitch') !== null && (await page.$$('.topbar .themeswitch button')).length === 3, 'theme switch renders in the room top bar')
   const lobbyText = (await page.$eval('#view', el => el.innerText)).toLowerCase()
   assert(lobbyText.includes('your display name') && lobbyText.includes('does not rename the room') && lobbyText.includes('smoke001'), 'lobby clarifies: name is yours, room is the code')
 
@@ -167,9 +171,21 @@ try {
   assert(summary.includes('friday deploy'), 'summary shows cards')
   await page.screenshot({ path: `${SHOTS}/7-summary.png` })
 
-  // dark mode screenshot
+  // theme switch: 3 steps, follows the OS on "system", forced steps beat the OS and persist
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
   await page.goto(BASE + '/index.html', { waitUntil: 'load' })
+  const sysDarkBg = await page.$eval('body', el => getComputedStyle(el).backgroundColor)
+  assert(sysDarkBg === 'rgb(25, 23, 18)', `system step follows dark OS (bg ${sysDarkBg})`)
+  await page.click('.themeswitch button[data-theme="light"]')
+  assert(await page.$eval('html', el => el.dataset.theme) === 'light', 'light step sets data-theme=light')
+  assert(await page.$eval('.themeswitch button[data-theme="light"]', el => el.classList.contains('on')), 'clicked step is marked active')
+  const lightBg = await page.$eval('body', el => getComputedStyle(el).backgroundColor)
+  assert(lightBg === 'rgb(243, 239, 230)', `forced light beats dark OS (bg ${lightBg})`)
+  await page.click('.themeswitch button[data-theme="dark"]')
+  assert(await page.$eval('html', el => el.dataset.theme) === 'dark', 'dark step sets data-theme=dark')
+  await page.goto(BASE + '/index.html', { waitUntil: 'load' })
+  assert(await page.$eval('html', el => el.dataset.theme) === 'dark' && (await page.evaluate(() => localStorage.getItem('tergo:theme'))) === 'dark', 'theme choice survives reload')
+  assert((await page.$eval('body', el => getComputedStyle(el).backgroundColor)) === 'rgb(25, 23, 18)', 'forced dark palette renders after reload')
   await page.screenshot({ path: `${SHOTS}/8-landing-dark.png` })
 
   await page.close()
