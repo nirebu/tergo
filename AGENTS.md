@@ -49,8 +49,8 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
   sidebar collapses to a horizontal chip strip above the stage view.
 - **Name field semantics**: "set name" always sets *your own display name*
   (shown next to your cards/votes/weather and in the People list) — never the
-  room's name; rooms are identified by their code. The lobby field must say so
-  ("Your display name" + a hint that the room is identified by its code).
+  room's name; rooms are identified by their code, shown in the room chip and
+  the stage heading. The lobby field label says "Your display name".
 - **Rendering model**: full re-render on every state change. Ephemeral UI
   state (drafts, editing, preview) lives in the `ui` object keyed by
   `data-draft` so re-renders don't wipe it. `renderApp` must preserve

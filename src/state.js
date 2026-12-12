@@ -4,16 +4,16 @@
 // takeover is trivial. Privacy of the assess phase is by convention (hidden flag).
 
 export const COLUMNS = [
-  { id: 'well',     label: 'Went well',        color: '#7ba888', hint: 'What went well this sprint?' },
-  { id: 'notwell',  label: "Didn't go well",   color: '#cf8a76', hint: "What didn't go well?" },
-  { id: 'continue', label: 'Should continue',  color: '#8aa5c2', hint: 'What should we keep doing?' },
-  { id: 'try',      label: 'Want to try next', color: '#b3a1d6', hint: 'What should we try next sprint?' },
+  { id: 'well',     label: 'Went well',        color: '#7ba888' },
+  { id: 'notwell',  label: "Didn't go well",   color: '#cf8a76' },
+  { id: 'continue', label: 'Should continue',  color: '#8aa5c2' },
+  { id: 'try',      label: 'Want to try next', color: '#b3a1d6' },
 ]
 
 export const STAGES = ['lobby', 'weather', 'assess', 'group', 'vote', 'discuss', 'done']
 
 export const STAGE_LABELS = {
-  lobby: 'Lobby', weather: 'Weather report', assess: 'Assess (private)',
+  lobby: 'Lobby', weather: 'Weather report', assess: 'Assess',
   group: 'Group', vote: 'Vote', discuss: 'Discuss', done: 'Summary',
 }
 

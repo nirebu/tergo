@@ -66,7 +66,7 @@ try {
   await page.click('form[data-form="joinCode"] button')
   assert(await waitFor(page, () => !!document.querySelector('.preview-card'), 8000, 'mezzanine renders'), 'code join shows mezzanine preview')
   assert((await page.$eval('.bigcode', el => el.textContent)).trim() === 'SMOKE001', 'mezzanine shows the 8-char room code')
-  assert(await waitFor(page, () => document.querySelector('.preview-card')?.innerText.includes('No one is in this room yet'), 8000, 'empty room'), 'mezzanine notes empty room (we would be host)')
+  assert(await waitFor(page, () => document.querySelector('.preview-card') && !document.querySelector('.preview-card .peers'), 8000, 'empty room'), 'mezzanine empty room shows no peer chips')
   assert(await waitFor(page, () => document.querySelector('.preview-card')?.innerText.includes('Lobby'), 8000, 'stage shown'), 'mezzanine shows current stage')
   assert((await page.$$('.preview-card .stepper .step')).length === 7, 'mezzanine stepper shows all 7 stages')
   await page.screenshot({ path: `${SHOTS}/1b-mezzanine.png` })
@@ -82,7 +82,7 @@ try {
   assert(await page.$('.topbar .peers') === null, 'top bar no longer holds the people chips')
   assert(await page.$('.topbar .themeswitch') !== null && (await page.$$('.topbar .themeswitch button')).length === 3, 'theme switch renders in the room top bar')
   const lobbyText = (await page.$eval('#view', el => el.innerText)).toLowerCase()
-  assert(lobbyText.includes('your display name') && lobbyText.includes('does not rename the room') && lobbyText.includes('smoke001'), 'lobby clarifies: name is yours, room is the code')
+  assert(lobbyText.includes('your display name') && lobbyText.includes('smoke001'), 'lobby shows the display-name field and the room code')
 
   // --- page 2: Back from mezzanine, then create-room form yields an 8-char code ---
   const page2 = await newPage('second')
