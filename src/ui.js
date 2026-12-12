@@ -231,13 +231,11 @@ function weatherView(st, session, ui) {
       <h2>Weather report</h2>
       <div class="weatherpick">${WEATHERS.map(w =>
         `<button class="wbtn ${picked === w ? 'sel' : ''}" data-act="pickWeather" data-emoji="${w}">${w}</button>`).join('')}</div>
-      <form data-form="weather" class="inline">
-        <input data-draft="weatherWord" maxlength="60" placeholder="one word… (optional)" value="${esc(ui.drafts.weatherWord || '')}">
-        <button ${picked ? '' : 'disabled'}>Check in</button>
-      </form>
+      <div class="weather-scale" aria-hidden="true"></div>
+      <form data-form="weather"><button class="primary" ${picked ? '' : 'disabled'}>Check in</button></form>
       <ul class="weatherlist">${Object.values(st.peers).map(p => {
         const w = st.weather[p.id]
-        return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `<span class="dim">${esc(w.word)}</span><span class="w">${w.emoji}</span>` : ''}</li>`
+        return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `${w.word ? `<span class="dim">${esc(w.word)}</span>` : ''}<span class="w">${w.emoji}</span>` : ''}</li>`
       }).join('')}</ul>
       ${hostBar(st, session, 'Reveal & start assessing')}
     </section>`
@@ -407,7 +405,7 @@ function doneView(st, session, ui) {
         <button data-act="copyMd">Copy Markdown</button>
       </div>
       <h3>Weather</h3>
-      <ul class="weatherlist">${Object.values(st.peers).map(p => { const w = st.weather[p.id]; return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `<span class="dim">${esc(w.word)}</span><span class="w">${w.emoji}</span>` : '<span class="dim">—</span>'}</li>` }).join('')}</ul>
+      <ul class="weatherlist">${Object.values(st.peers).map(p => { const w = st.weather[p.id]; return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `${w.word ? `<span class="dim">${esc(w.word)}</span> ` : ''}<span class="w">${w.emoji}</span>` : '<span class="dim">—</span>'}</li>` }).join('')}</ul>
       <h3>What we discussed</h3>
       ${[...st.groups].map(g => {
         const cards = st.cards.filter(c => c.groupId === g.id)
@@ -448,7 +446,7 @@ export function bindUI(root, session, ui, hooks) {
       case 'createRoom': hooks.createRoom(val('name')); break
       case 'joinCode': hooks.joinRoom((val('joinCode') || '').trim().toUpperCase(), val('joinName')); break
       case 'setName': session.submit({ type: 'setName', name: val('name') }); ui.drafts.name = ''; break
-      case 'weather': session.submit({ type: 'setWeather', emoji: ui.weatherEmoji, word: val('weatherWord') }); ui.drafts.weatherWord = ''; break
+      case 'weather': session.submit({ type: 'setWeather', emoji: ui.weatherEmoji }); break
       case 'addCard': {
         const text = val('col:' + form.dataset.column)
         if (text.trim()) session.submit({ type: 'addCard', column: form.dataset.column, text })

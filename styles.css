@@ -16,6 +16,8 @@
   --accent-soft: #e6efe4;
   --accent-ink: #fbfaf5;
   --danger: #b0513b;
+  --good: #7ba888;             /* weather scale, matches the "Went well" column */
+  --bad: #cf8a76;              /* weather scale, matches the "Didn't go well" column */
   --radius: 0px;
   --radius-sm: 0px;
   --shadow: 0 1px 2px rgba(66, 58, 38, 0.05), 0 6px 18px rgba(66, 58, 38, 0.06);
@@ -39,6 +41,8 @@
     --accent-soft: #26301f;
     --accent-ink: #131a12;
     --danger: #d08a76;
+    --good: #8fb996;
+    --bad: #d08a76;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.30);
     --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.45);
     color-scheme: dark;
@@ -59,6 +63,8 @@
     --accent-soft: #26301f;
     --accent-ink: #131a12;
     --danger: #d08a76;
+    --good: #8fb996;
+    --bad: #d08a76;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.30);
     --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.45);
     color-scheme: dark;
@@ -288,7 +294,18 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
 }
 
 /* --- weather ---------------------------------------------------------------- */
-.weatherpick { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+.weatherpick { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 8px; }
+/* thermometer-style scale under the weather buttons: green → red, with a
+   subtle vertical tick at each fifth (one tick boundary per emoji option) */
+.weather-scale {
+  height: 7px; margin: 0 2px 16px;
+  background:
+    repeating-linear-gradient(90deg,
+      transparent 0, transparent calc(20% - 1px),
+      color-mix(in srgb, var(--text) 25%, transparent) calc(20% - 1px),
+      color-mix(in srgb, var(--text) 25%, transparent) 20%),
+    linear-gradient(90deg, var(--good), var(--bad));
+}
 .wbtn {
   font-size: 26px; line-height: 1; padding: 10px 13px; border-radius: var(--radius-sm);
   background: var(--panel); transition: transform 0.12s, border-color 0.12s, background 0.12s, box-shadow 0.12s;

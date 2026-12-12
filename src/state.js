@@ -17,7 +17,7 @@ export const STAGE_LABELS = {
   group: 'Group', vote: 'Vote', discuss: 'Discuss', done: 'Summary',
 }
 
-export const WEATHERS = ['☀️', '🌤️', '⛅', '🌥️', '☁️', '🌧️', '⛈️', '🌩️', '❄️', '🌪️']
+export const WEATHERS = ['☀️', '🌤️', '☁️', '🌧️', '⛈️']
 
 export const PALETTE = ['#c98a7d', '#d9b26a', '#7ba888', '#8aa5c2', '#b3a1d6', '#d48fb0', '#8fb8a8', '#b09a7d']
 

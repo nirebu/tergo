@@ -105,7 +105,6 @@ try {
   await sub(page, { type: 'setStage', stage: 'weather' })
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'weather', 5000, 'weather'), 'stage=weather')
   await page.click('.wbtn[data-emoji="☀️"]')
-  await page.type('form[data-form="weather"] input', 'smooth sailing')
   await page.click('form[data-form="weather"] button')
   assert(await waitFor(page, () => document.querySelector('.weatherlist .w')?.textContent.includes('☀️'), 5000, 'weather shows'), 'weather check-in renders in list')
 
