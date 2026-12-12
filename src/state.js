@@ -1,13 +1,13 @@
 // Pure retro state + reducer. No DOM, no network — fully unit-testable.
 // Model: one peer is the "host" (room creator / successor). The host applies
 // actions and broadcasts snapshots; everyone holds a full copy, so host
-// takeover is trivial. Privacy of the assess phase is by convention (hidden flag).
+// takeover is trivial. Reveals control the interface, not snapshot access.
 
 export const COLUMNS = [
-  { id: 'well',     label: 'Went well',        color: '#7ba888' },
-  { id: 'notwell',  label: "Didn't go well",   color: '#cf8a76' },
-  { id: 'continue', label: 'Should continue',  color: '#8aa5c2' },
-  { id: 'try',      label: 'Want to try next', color: '#b3a1d6' },
+  { id: 'well',     label: 'Went well',        color: 'var(--column-went)' },
+  { id: 'notwell',  label: "Didn't go well",   color: 'var(--column-didnt)' },
+  { id: 'continue', label: 'Should continue',  color: 'var(--column-continue)' },
+  { id: 'try',      label: 'Want to try next', color: 'var(--column-try)' },
 ]
 
 export const STAGES = ['lobby', 'weather', 'assess', 'group', 'vote', 'discuss', 'done']
@@ -19,7 +19,7 @@ export const STAGE_LABELS = {
 
 export const WEATHERS = ['☀️', '🌤️', '☁️', '🌧️', '⛈️']
 
-export const PALETTE = ['#c98a7d', '#d9b26a', '#7ba888', '#8aa5c2', '#b3a1d6', '#d48fb0', '#8fb8a8', '#b09a7d']
+export const PALETTE = Array.from({ length: 8 }, (_, i) => `var(--group-${i + 1})`)
 
 export const MAX_TEXT = 500
 export const MAX_NOTE = 1000
@@ -35,51 +35,134 @@ export function newHostKey() {
   return Array.from(b, x => A[x % A.length]).join('')
 }
 
-export function createState({ room, hostId, hostKey = null, now }) {
+export function createState({ room, hostId, hostKey = null, now, name }) {
   return {
-    v: 4,
+    v: 5,
     room,
     hostId,
     hostKey,
     createdAt: now,
     seq: 1,
     stage: 'lobby',
-    peers: { [hostId]: { id: hostId, name: 'Host', color: PALETTE[0], joinedAt: now } },
+    peers: { [hostId]: { id: hostId, name: clampText(name, MAX_NAME) || 'Host', color: PALETTE[0], joinedAt: now } },
+    departed: {},         // former peers whose contributions remain in the retro
     settings: { votesPerPerson: 5, timerMinutes: 5, allowSelfVote: false },
     weather: {},          // peerId -> {emoji, word, at}
     weatherRevealed: false, // host reveals the overall weather; locks all picks
     cards: [],            // {id, column, text, authorId, hidden, groupId, createdAt, editedAt}
+    cardsRevealed: false,
     groups: [],           // {id, title, createdAt}
     votes: {},            // peerId -> {cardId: count} — several votes may land on one card
+    votingStarted: false, // locks grouping, including on backward navigation
     votesOpen: false,     // once true, vote counts are visible to everyone
     discussing: null,     // cardId currently highlighted
     discussStartedAt: 0,
+    discussed: [],        // unique card IDs that have been highlighted
     notes: [],            // {id, cardId|null, text, authorId, at}
-    actionItems: [],      // {id, text, authorId, done, at}
+    actionItems: [],      // {id, cardId|null, ownerId|null, text, authorId, done, at}
   }
 }
 
 const nid = (s, p) => `${p}${s.seq++}`
 const clampText = (t, max) => String(t ?? '').trim().slice(0, max)
 const isCol = c => COLUMNS.some(x => x.id === c)
+const voteVal = v => (typeof v === 'number' ? v : v ? 1 : 0) // tolerate v1 boolean votes
+const livePeer = (state, id) => Object.hasOwn(state.peers, id) ? state.peers[id] : undefined
+
+export function participant(state, id) {
+  if (typeof id !== 'string') return undefined
+  return livePeer(state, id) ?? (Object.hasOwn(state.departed, id) ? state.departed[id] : undefined)
+}
+
+export function participants(state) {
+  return [...Object.values(state.peers), ...Object.values(state.departed)]
+}
+
+// A refreshed connection can already have a temporary live entry by the time
+// it proves its previous identity. Keep the known identity and both records of input.
+export function reidentifyPeer(state, oldId, newId) {
+  if (oldId === newId) return false
+  const old = participant(state, oldId)
+  if (!old) return false
+  delete state.peers[oldId]
+  delete state.departed[oldId]
+  delete state.departed[newId]
+  old.id = newId
+  state.peers[newId] = old
+  if (state.hostId === oldId) state.hostId = newId
+
+  const weather = state.weather[oldId]
+  if (weather) {
+    if (!state.weather[newId] || weather.at > state.weather[newId].at) state.weather[newId] = weather
+    delete state.weather[oldId]
+  }
+  const votes = state.votes[oldId]
+  if (votes) {
+    const current = state.votes[newId]
+    if (current) {
+      for (const id of Object.keys(votes)) current[id] = voteVal(current[id]) + voteVal(votes[id])
+    } else state.votes[newId] = votes
+    delete state.votes[oldId]
+  }
+  for (const card of state.cards) if (card.authorId === oldId) card.authorId = newId
+  for (const note of state.notes) if (note.authorId === oldId) note.authorId = newId
+  for (const item of state.actionItems) {
+    if (item.authorId === oldId) item.authorId = newId
+    if (item.ownerId === oldId) item.ownerId = newId
+  }
+  return true
+}
+
+export function canVisitStage(state, stage) {
+  const target = STAGES.indexOf(stage)
+  return target >= 0 &&
+    (target < STAGES.indexOf('assess') || state.weatherRevealed === true) &&
+    (target < STAGES.indexOf('group') || state.cardsRevealed === true) &&
+    (target < STAGES.indexOf('discuss') || state.votesOpen === true)
+}
+
+export function canEditCard(state, card, peerId) {
+  return state.stage === 'assess' && !state.cardsRevealed &&
+    card?.hidden === true && card.authorId === peerId && !!livePeer(state, peerId)
+}
+
+export function canGroup(state) {
+  return state.stage === 'group' && state.cardsRevealed === true && !state.votingStarted
+}
+
+function canChangeBallot(state, card, peerId) {
+  return state.stage === 'vote' && !state.votesOpen && state.cardsRevealed === true &&
+    !!card && !card.hidden && !!livePeer(state, peerId)
+}
+
+export function canVoteFor(state, card, peerId) {
+  return canChangeBallot(state, card, peerId) &&
+    (card.authorId !== peerId || state.settings.allowSelfVote) && votesRemaining(state, peerId) > 0
+}
 
 // ---------------------------------------------------------------------------
 // Reducer. applyAction(state, action, ctx) -> true if applied, false if rejected.
 // ctx: {peerId, isHost, now}
 export function applyAction(state, a, ctx) {
-  const me = state.peers[ctx.peerId]
+  const me = livePeer(state, ctx.peerId)
   switch (a.type) {
     case 'addPeer': {
-      if (!ctx.isHost || state.peers[a.peerId]) return false
-      const color = PALETTE[Object.keys(state.peers).length % PALETTE.length]
-      state.peers[a.peerId] = { id: a.peerId, name: clampText(a.name, MAX_NAME) || 'anon', color, joinedAt: ctx.now }
+      if (!ctx.isHost || livePeer(state, a.peerId)) return false
+      const old = participant(state, a.peerId)
+      if (old) {
+        state.peers[a.peerId] = old
+        delete state.departed[a.peerId]
+      } else {
+        const color = PALETTE[(Object.keys(state.peers).length + Object.keys(state.departed).length) % PALETTE.length]
+        state.peers[a.peerId] = { id: a.peerId, name: clampText(a.name, MAX_NAME) || 'anon', color, joinedAt: ctx.now }
+      }
       return true
     }
     case 'removePeer': {
-      if (!ctx.isHost || !state.peers[a.peerId]) return false
+      const peer = livePeer(state, a.peerId)
+      if (!ctx.isHost || !peer) return false
+      state.departed[a.peerId] = peer
       delete state.peers[a.peerId]
-      delete state.weather[a.peerId]
-      delete state.votes[a.peerId]
       return true
     }
     case 'setName': {
@@ -97,22 +180,26 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'revealWeather': {
-      // host reveals the overall weather; from then on picks cannot change
-      if (!ctx.isHost || state.stage !== 'weather') return false
+      if (!ctx.isHost || state.stage !== 'weather' || state.weatherRevealed) return false
       state.weatherRevealed = true
       return true
     }
+    case 'revealCards': {
+      if (!ctx.isHost || state.stage !== 'assess' || state.cardsRevealed) return false
+      state.cardsRevealed = true
+      for (const card of state.cards) card.hidden = false
+      return true
+    }
     case 'addCard': {
-      if (state.stage !== 'assess' || !me || !isCol(a.column)) return false
+      if (state.stage !== 'assess' || state.cardsRevealed || !me || !isCol(a.column)) return false
       const text = clampText(a.text, MAX_TEXT)
       if (!text) return false
       state.cards.push({ id: nid(state, 'c'), column: a.column, text, authorId: ctx.peerId, hidden: true, groupId: null, createdAt: ctx.now, editedAt: 0 })
       return true
     }
     case 'editCard': {
-      if (!['assess', 'group'].includes(state.stage)) return false
       const c = state.cards.find(x => x.id === a.cardId)
-      if (!c || (c.authorId !== ctx.peerId && !ctx.isHost)) return false
+      if (!canEditCard(state, c, ctx.peerId)) return false
       const text = clampText(a.text, MAX_TEXT)
       if (!text) return false
       c.text = text
@@ -120,23 +207,19 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'deleteCard': {
-      if (!['assess', 'group'].includes(state.stage)) return false
-      const c = state.cards.find(x => x.id === a.cardId)
-      if (!c || (c.authorId !== ctx.peerId && !ctx.isHost)) return false
-      state.cards = state.cards.filter(x => x.id !== c.id)
-      for (const pid of Object.keys(state.votes)) delete state.votes[pid][c.id]
-      state.notes = state.notes.filter(n => n.cardId !== c.id)
-      if (state.discussing === c.id) state.discussing = null
+      const index = state.cards.findIndex(x => x.id === a.cardId)
+      if (!canEditCard(state, state.cards[index], ctx.peerId)) return false
+      state.cards.splice(index, 1)
       return true
     }
     case 'createGroup': {
-      if (state.stage !== 'group') return false
+      if (!me || !canGroup(state)) return false
       const title = clampText(a.title, 120) || `Group ${state.groups.length + 1}`
       state.groups.push({ id: nid(state, 'g'), title, createdAt: ctx.now })
       return true
     }
     case 'renameGroup': {
-      if (state.stage !== 'group') return false
+      if (!me || !canGroup(state)) return false
       const g = state.groups.find(x => x.id === a.groupId)
       if (!g) return false
       const t = clampText(a.title, 120)
@@ -145,7 +228,7 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'deleteGroup': {
-      if (state.stage !== 'group') return false
+      if (!me || !canGroup(state)) return false
       const g = state.groups.find(x => x.id === a.groupId)
       if (!g) return false
       state.groups = state.groups.filter(x => x.id !== g.id)
@@ -153,7 +236,7 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'moveCard': {
-      if (state.stage !== 'group') return false
+      if (!me || !canGroup(state)) return false
       const c = state.cards.find(x => x.id === a.cardId)
       if (!c) return false
       if (a.groupId !== null && !state.groups.some(g => g.id === a.groupId)) return false
@@ -161,88 +244,95 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'autoGroup': {
-      if (state.stage !== 'group' || !ctx.isHost) return false
-      const clusters = clusterCards(state.cards)
-      state.groups = []
-      for (const c of state.cards) c.groupId = null
+      if (!ctx.isHost || !canGroup(state)) return false
+      const ungrouped = state.cards.filter(c => c.groupId === null)
+      const clusters = clusterCards(ungrouped)
+      if (!clusters.length) return false
+      const byId = new Map(ungrouped.map(c => [c.id, c]))
       for (const cluster of clusters) {
         const gid = nid(state, 'g')
-        const title = cluster.map(id => state.cards.find(c => c.id === id).text)
-          .sort((a, b) => a.length - b.length)[0].slice(0, 120)
-        state.groups.push({ id: gid, title, createdAt: ctx.now })
-        for (const id of cluster) state.cards.find(c => c.id === id).groupId = gid
+        let title = byId.get(cluster[0]).text
+        for (const id of cluster) {
+          const card = byId.get(id)
+          if (card.text.length < title.length) title = card.text
+          card.groupId = gid
+        }
+        state.groups.push({ id: gid, title: title.slice(0, 120), createdAt: ctx.now })
       }
       return true
     }
     case 'castVote': {
-      if (state.stage !== 'vote') return false
-      if (state.votesOpen) return false // locked once the host has revealed the votes
       const c = state.cards.find(x => x.id === a.cardId)
-      if (!c || c.hidden) return false
-      const my = (state.votes[ctx.peerId] ||= {})
-      const cur = typeof my[c.id] === 'number' ? my[c.id] : (my[c.id] ? 1 : 0)
       if (a.delta === -1) {
+        if (!canChangeBallot(state, c, ctx.peerId)) return false
+        const my = state.votes[ctx.peerId]
+        const cur = voteVal(my?.[c.id])
         if (cur <= 0) return false
         if (cur === 1) delete my[c.id]; else my[c.id] = cur - 1
         return true
       }
-      if (c.authorId === ctx.peerId && !state.settings.allowSelfVote) return false
-      if (votesRemaining(state, ctx.peerId) <= 0) return false
-      my[c.id] = cur + 1
+      if (a.delta !== 1 || !canVoteFor(state, c, ctx.peerId)) return false
+      const my = (state.votes[ctx.peerId] ||= {})
+      my[c.id] = voteVal(my[c.id]) + 1
       return true
     }
     case 'endVote': {
-      // host reveals everyone's votes immediately — and locks further voting
-      if (!ctx.isHost || state.stage !== 'vote') return false
+      if (!ctx.isHost || state.stage !== 'vote' || state.votesOpen) return false
       state.votesOpen = true
       return true
     }
     case 'setDiscussing': {
-      if (state.stage !== 'discuss') return false
+      if (!me || state.stage !== 'discuss') return false
       if (a.cardId !== null && !state.cards.some(c => c.id === a.cardId)) return false
       state.discussing = a.cardId
-      state.discussStartedAt = ctx.now
+      state.discussStartedAt = a.cardId === null ? 0 : ctx.now
+      if (a.cardId !== null && !state.discussed.includes(a.cardId)) state.discussed.push(a.cardId)
       return true
     }
     case 'addNote': {
-      if (!['discuss', 'done'].includes(state.stage)) return false
-      if (a.cardId !== null && !state.cards.some(c => c.id === a.cardId)) return false
+      if (!me || !['discuss', 'done'].includes(state.stage)) return false
+      const cardId = a.cardId ?? null
+      if (cardId !== null && !state.cards.some(c => c.id === cardId)) return false
       const text = clampText(a.text, MAX_NOTE)
       if (!text) return false
-      state.notes.push({ id: nid(state, 'n'), cardId: a.cardId, text, authorId: ctx.peerId, at: ctx.now })
+      state.notes.push({ id: nid(state, 'n'), cardId, text, authorId: ctx.peerId, at: ctx.now })
       return true
     }
     case 'addActionItem': {
-      if (!['discuss', 'done'].includes(state.stage)) return false
+      if (!me || !['discuss', 'done'].includes(state.stage)) return false
+      const cardId = a.cardId ?? null
+      if (cardId !== null && !state.cards.some(c => c.id === cardId)) return false
+      const ownerId = a.ownerId ?? null
+      if (ownerId !== null && !participant(state, ownerId)) return false
       const text = clampText(a.text, MAX_TEXT)
       if (!text) return false
-      state.actionItems.push({ id: nid(state, 'a'), text, authorId: ctx.peerId, done: false, at: ctx.now })
+      state.actionItems.push({ id: nid(state, 'a'), cardId, ownerId, text, authorId: ctx.peerId, done: false, at: ctx.now })
       return true
     }
     case 'toggleActionItem': {
-      if (!['discuss', 'done'].includes(state.stage)) return false
+      if (!me || !['discuss', 'done'].includes(state.stage)) return false
       const it = state.actionItems.find(x => x.id === a.id)
       if (!it) return false
       it.done = !it.done
       return true
     }
     case 'deleteActionItem': {
-      if (!['discuss', 'done'].includes(state.stage)) return false
+      if (!me || !['discuss', 'done'].includes(state.stage)) return false
       state.actionItems = state.actionItems.filter(x => x.id !== a.id)
       return true
     }
     case 'setStage': {
-      // host may move freely in both directions (backwards = consultation)
-      if (!ctx.isHost || !STAGES.includes(a.stage)) return false
-      // reveal once the retro reaches grouping or any later stage (host may skip ahead)
-      if (STAGES.indexOf(a.stage) >= STAGES.indexOf('group')) for (const c of state.cards) c.hidden = false
-      if (a.stage === 'discuss' || a.stage === 'done') state.votesOpen = true // votes become visible
-      if (a.stage === 'done') state.discussing = null
+      if (!ctx.isHost || !canVisitStage(state, a.stage)) return false
+      if (a.stage === 'vote') state.votingStarted = true
+      if (a.stage === 'done') {
+        state.discussing = null
+        state.discussStartedAt = 0
+      }
       state.stage = a.stage
       return true
     }
     case 'updateSettings': {
-      if (!ctx.isHost) return false
+      if (!ctx.isHost || (state.votesOpen && (a.votesPerPerson !== undefined || a.allowSelfVote !== undefined))) return false
       const s = state.settings
       if (a.votesPerPerson !== undefined) s.votesPerPerson = Math.min(20, Math.max(1, a.votesPerPerson | 0))
       if (a.timerMinutes !== undefined) s.timerMinutes = Math.min(60, Math.max(1, a.timerMinutes | 0))
@@ -256,7 +346,6 @@ export function applyAction(state, a, ctx) {
 
 // ---------------------------------------------------------------------------
 // Derived helpers
-const voteVal = v => (typeof v === 'number' ? v : v ? 1 : 0) // tolerate v1 boolean votes
 
 export function voteCount(state, cardId) {
   let n = 0
@@ -280,40 +369,60 @@ export function allVoted(state) {
   return ids.length > 0 && ids.every(pid => totalCast(state, pid) > 0)
 }
 
-// Votes stay private during the vote stage until the host reveals them
-// (endVote → votesOpen); once the retro moves past voting, votes are public.
 export function votesVisible(state) {
-  return state.votesOpen === true || state.stage === 'discuss' || state.stage === 'done'
+  return state.votesOpen === true
 }
 
-// Weather picks are hidden during the weather stage until the host reveals
-// them; in every other stage the report is public.
 export function weatherVisible(state) {
-  if (state.stage === 'weather') return state.weatherRevealed === true
-  return true
+  return state.weatherRevealed === true
 }
 
-// Upgrade persisted/broadcast state to the current version:
-// v1 boolean votes -> v2 vote counts; v2 -> v3 adds the room hostKey;
-// v3 -> v4 adds the weatherRevealed flag.
+// Match persisted v1–4 participant colors by palette position.
+const legacyColors = ['#c98a7d', '#d9b26a', '#7ba888', '#8aa5c2', '#b3a1d6', '#d48fb0', '#8fb8a8', '#b09a7d']
+
 export function migrateState(s) {
-  if (!s || typeof s !== 'object') return s
-  if (s.votesOpen === undefined) s.votesOpen = false
-  if (s.hostKey === undefined) s.hostKey = null
-  if (s.weatherRevealed === undefined) s.weatherRevealed = false
-  if (s.v < 2 && s.votes) {
-    for (const pid of Object.keys(s.votes))
-      for (const cid of Object.keys(s.votes[pid]))
-        if (s.votes[pid][cid] === true) s.votes[pid][cid] = 1
+  if (!s || typeof s !== 'object' || s.v >= 5) return s
+  s.votesOpen ??= false
+  s.hostKey ??= null
+  s.weatherRevealed ??= false
+  if ((s.v ?? 1) < 2 && s.votes) {
+    for (const ballot of Object.values(s.votes)) {
+      for (const id of Object.keys(ballot)) if (typeof ballot[id] === 'boolean') ballot[id] = Number(ballot[id])
+    }
   }
-  s.v = 4
+
+  s.departed ??= {}
+  for (const peer of participants({ peers: s.peers ?? {}, departed: s.departed })) {
+    const index = legacyColors.indexOf(peer.color)
+    if (index >= 0) peer.color = PALETTE[index]
+  }
+
+  // Keep the lock for cards already published, but do not expose any cards
+  // added privately after a legacy host navigated backward.
+  s.cardsRevealed ??= !!s.cards?.length && s.cards.every(c => c.hidden === false)
+  s.votingStarted ??= votesVisible(s) || STAGES.indexOf(s.stage) >= STAGES.indexOf('vote') ||
+    Object.values(s.votes ?? {}).some(ballot => Object.values(ballot).some(v => voteVal(v) > 0))
+  s.discussed ??= s.cards?.some(c => c.id === s.discussing) ? [s.discussing] : []
+  for (const note of s.notes ?? []) note.cardId ??= null
+  for (const item of s.actionItems ?? []) {
+    item.cardId ??= null
+    item.ownerId ??= null
+  }
+
+  // Old navigation could skip unrevealed input. Reopen at the first missing
+  // reveal instead of making it public just because of the saved stage.
+  const stage = STAGES.indexOf(s.stage)
+  if (stage >= 0 && !canVisitStage(s, s.stage)) {
+    if (!weatherVisible(s)) s.stage = 'weather'
+    else if (!s.cardsRevealed) s.stage = 'assess'
+    else s.stage = 'vote'
+  }
+  s.v = 5
   return s
 }
 
-// In the private phase you only see your own hidden cards; after the reveal
-// (entering 'group') all cards are visible to everyone.
 export function visibleCards(state, viewerId) {
-  return state.cards.filter(c => !c.hidden || c.authorId === viewerId)
+  return state.cards.filter(c => state.cardsRevealed === true || c.authorId === viewerId)
 }
 
 export function sortedByVotes(state) {

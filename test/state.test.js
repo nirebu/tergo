@@ -2,193 +2,333 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createState, applyAction, visibleCards, votesRemaining, voteCount, totalCast,
-  votesVisible, allVoted, migrateState, weatherVisible,
-  sortedByVotes, nextHostId, clusterCards, similarity, STAGES,
+  votesVisible, allVoted, migrateState, weatherVisible, participant, participants, reidentifyPeer,
+  canVisitStage, canEditCard, canVoteFor, canGroup,
+  sortedByVotes, nextHostId, clusterCards, similarity,
 } from '../src/state.js'
 
-const H = 'host1', P = 'peer1'
-let now = 1000
-const ctx = (peerId, isHost = false) => ({ peerId, isHost, now: (now += 10) })
-const mk = () => createState({ room: 'ABCDE', hostId: H, now: (now += 10) })
+const H = 'host1', P = 'peer1', Q = 'peer2'
 
-function toAssess(st) {
-  assert.ok(applyAction(st, { type: 'addPeer', peerId: P, name: 'Pat' }, ctx(H, true)))
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'weather' }, ctx(H, true)))
-  assert.ok(applyAction(st, { type: 'setWeather', emoji: '🌧️', word: 'meh' }, ctx(P)))
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'assess' }, ctx(H, true)))
+function room() {
+  let now = 1000
+  const st = createState({ room: 'ABCDE', hostId: H, name: '  Alex ', now })
+  const send = (peerId, type, data) => applyAction(st, { ...data, type }, { peerId, isHost: peerId === st.hostId, now: ++now })
+  const host = (type, data) => send(H, type, data)
+  const peer = (type, data) => send(P, type, data)
+  const stage = name => host('setStage', { stage: name })
+  assert.ok(host('addPeer', { peerId: P, name: 'Pat' }))
+  return { st, send, host, peer, stage }
 }
 
-test('happy path: full staged flow', () => {
-  const st = mk()
-  toAssess(st)
-  // private assess
-  assert.ok(applyAction(st, { type: 'addCard', column: 'well', text: 'ship day went smooth' }, ctx(H)))
-  assert.ok(applyAction(st, { type: 'addCard', column: 'notwell', text: 'flaky CI blocked us' }, ctx(P)))
-  // host cannot see... rather: peer P cannot see host's hidden card
-  const pView = visibleCards(st, P)
-  assert.equal(pView.length, 1)
-  assert.equal(pView[0].text, 'flaky CI blocked us')
-  // reveal on entering group
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true)))
-  assert.equal(visibleCards(st, P).length, 2)
-  assert.ok(st.cards.every(c => !c.hidden))
-  // group + vote
-  assert.ok(applyAction(st, { type: 'createGroup', title: 'CI pain' }, ctx(P)))
-  const g = st.groups[0]
-  assert.ok(applyAction(st, { type: 'moveCard', cardId: st.cards[1].id, groupId: g.id }, ctx(P)))
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true)))
-  assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: 1 }, ctx(H)))
-  assert.equal(voteCount(st, st.cards[1].id), 1)
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'discuss' }, ctx(H, true)))
-  assert.ok(applyAction(st, { type: 'setDiscussing', cardId: st.cards[1].id }, ctx(H)))
-  assert.equal(st.discussing, st.cards[1].id)
-  assert.ok(applyAction(st, { type: 'addNote', cardId: st.cards[1].id, text: 'move CI to queue' }, ctx(P)))
-  assert.ok(applyAction(st, { type: 'addActionItem', text: 'fix flaky test X' }, ctx(P)))
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'done' }, ctx(H, true)))
-  assert.equal(st.discussing, null)
-  assert.equal(st.stage, 'done')
-})
+function assess(r = room()) {
+  assert.ok(r.stage('weather'))
+  assert.ok(r.peer('setWeather', { emoji: '🌧️', word: 'meh' }))
+  assert.ok(r.host('revealWeather'))
+  assert.ok(r.stage('assess'))
+  return r
+}
 
-test('privacy: hidden cards invisible to others until reveal', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'addCard', column: 'well', text: 'secret card' }, ctx(H))
-  assert.equal(visibleCards(st, P).length, 0)
-  assert.equal(visibleCards(st, H).length, 1)
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  assert.equal(visibleCards(st, P).length, 1)
-})
+function twoCards(r) {
+  assert.ok(r.host('addCard', { column: 'well', text: 'ship day went smooth' }))
+  assert.ok(r.peer('addCard', { column: 'notwell', text: 'flaky CI blocked us' }))
+  return r.st.cards
+}
 
-test('permissions: host-only and stage-gated actions rejected', () => {
-  const st = mk()
-  toAssess(st)
-  // non-host cannot advance stage or change settings
-  assert.equal(applyAction(st, { type: 'setStage', stage: 'group' }, ctx(P)), false)
-  assert.equal(applyAction(st, { type: 'updateSettings', votesPerPerson: 1 }, ctx(P)), false)
-  // cannot add cards outside assess stage
-  applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
-  assert.equal(applyAction(st, { type: 'addCard', column: 'well', text: 'late' }, ctx(P)), false)
-  // cannot vote outside vote stage
-  assert.equal(applyAction(st, { type: 'castVote', cardId: 'c1', delta: 1 }, ctx(P)), false)
-  // cannot edit someone else's card
-  applyAction(st, { type: 'setStage', stage: 'assess' }, ctx(H, true))
-  applyAction(st, { type: 'addCard', column: 'well', text: 'mine' }, ctx(H))
-  const c = st.cards[0]
-  assert.equal(applyAction(st, { type: 'editCard', cardId: c.id, text: 'hijack' }, ctx(P)), false)
-  assert.ok(applyAction(st, { type: 'editCard', cardId: c.id, text: 'edited' }, ctx(H, true))) // host can
-})
+function group(r) {
+  assert.ok(r.host('revealCards'))
+  assert.ok(r.stage('group'))
+}
 
-test('voting: limit enforced, no self-vote by default, retract frees a vote', () => {
-  const st = mk()
-  toAssess(st)
-  for (let i = 0; i < 3; i++) applyAction(st, { type: 'addCard', column: 'well', text: 'c' + i }, ctx(P))
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
-  applyAction(st, { type: 'updateSettings', votesPerPerson: 2 }, ctx(H, true))
-  const [c0, c1, c2] = st.cards
-  assert.ok(applyAction(st, { type: 'castVote', cardId: c0.id, delta: 1 }, ctx(H)))
-  assert.ok(applyAction(st, { type: 'castVote', cardId: c1.id, delta: 1 }, ctx(H)))
-  assert.equal(applyAction(st, { type: 'castVote', cardId: c2.id, delta: 1 }, ctx(H)), false, 'limit reached')
-  assert.equal(votesRemaining(st, H), 0)
-  // self-vote blocked by default (all three cards are authored by P)
-  assert.equal(applyAction(st, { type: 'castVote', cardId: c0.id, delta: 1 }, ctx(P)), false, 'self-vote blocked')
-  // retract one vote frees it again
-  assert.ok(applyAction(st, { type: 'castVote', cardId: c0.id, delta: -1 }, ctx(H)))
-  assert.equal(votesRemaining(st, H), 1)
-  // retracting when you have none on the card is rejected
-  assert.equal(applyAction(st, { type: 'castVote', cardId: c0.id, delta: -1 }, ctx(H)), false)
-  // allow self vote
-  applyAction(st, { type: 'updateSettings', allowSelfVote: true }, ctx(H, true))
-  assert.ok(applyAction(st, { type: 'castVote', cardId: c2.id, delta: 1 }, ctx(P)), 'self vote allowed now')
-  // sorted by votes
-  const sorted = sortedByVotes(st)
-  assert.ok(voteCount(st, sorted[0].id) >= voteCount(st, sorted[1].id))
-})
+function discuss(r) {
+  group(r)
+  assert.ok(r.stage('vote'))
+  assert.ok(r.host('endVote'))
+  assert.ok(r.stage('discuss'))
+}
 
-test('voting: several votes can be stacked on the same card', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'addCard', column: 'well', text: 'hot topic' }, ctx(P))
-  applyAction(st, { type: 'addCard', column: 'well', text: 'other' }, ctx(P))
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
-  applyAction(st, { type: 'updateSettings', votesPerPerson: 3 }, ctx(H, true))
-  const [hot, other] = st.cards
-  assert.ok(applyAction(st, { type: 'castVote', cardId: hot.id, delta: 1 }, ctx(H)))
-  assert.ok(applyAction(st, { type: 'castVote', cardId: hot.id, delta: 1 }, ctx(H)), 'second vote on same card')
-  assert.ok(applyAction(st, { type: 'castVote', cardId: hot.id, delta: 1 }, ctx(H)), 'third vote on same card')
-  assert.equal(applyAction(st, { type: 'castVote', cardId: other.id, delta: 1 }, ctx(H)), false, 'budget exhausted')
-  assert.equal(voteCount(st, hot.id), 3)
-  assert.equal(totalCast(st, H), 3)
-  assert.equal(votesRemaining(st, H), 0)
-  // retract one: count drops, budget frees
-  assert.ok(applyAction(st, { type: 'castVote', cardId: hot.id, delta: -1 }, ctx(H)))
-  assert.equal(voteCount(st, hot.id), 2)
-  assert.equal(votesRemaining(st, H), 1)
-  assert.ok(applyAction(st, { type: 'castVote', cardId: other.id, delta: 1 }, ctx(H)))
-  assert.equal(voteCount(st, other.id), 1)
-})
+const ballot = (card, delta = 1) => ({ cardId: card.id, delta })
 
-test('vote visibility: private until the host reveals; reveal locks voting; visible past the vote stage', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'addCard', column: 'well', text: 'a' }, ctx(H))
-  applyAction(st, { type: 'addCard', column: 'well', text: 'b' }, ctx(P))
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
-  assert.equal(votesVisible(st), false, 'hidden at start of vote')
-  // H votes on P's card (self-vote is blocked by default)
-  assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: 1 }, ctx(H)))
-  assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[0].id, delta: 1 }, ctx(P)))
-  assert.equal(allVoted(st), true)
-  assert.equal(votesVisible(st), false, 'everyone voted, still private — only the host reveals')
-  // non-host cannot reveal
-  assert.equal(applyAction(st, { type: 'endVote' }, ctx(P)), false)
-  assert.equal(votesVisible(st), false)
-  // host reveals
-  assert.ok(applyAction(st, { type: 'endVote' }, ctx(H, true)))
-  assert.equal(votesVisible(st), true, 'host reveal makes votes visible')
-  // the reveal locks voting — peers and host alike
-  assert.equal(applyAction(st, { type: 'castVote', cardId: st.cards[0].id, delta: 1 }, ctx(H, true)), false, 'host locked after reveal')
-  assert.equal(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: -1 }, ctx(P)), false, 'peer locked after reveal')
-  assert.equal(voteCount(st, st.cards[0].id), 1, 'vote counts unchanged by rejected casts')
-  // endVote only works in the vote stage; past it, votes are public anyway
-  applyAction(st, { type: 'setStage', stage: 'discuss' }, ctx(H, true))
-  assert.equal(applyAction(st, { type: 'endVote' }, ctx(H, true)), false)
-  assert.equal(votesVisible(st), true, 'visible in discuss stage')
-})
-
-test('host can move the retro back to earlier stages for consultation', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'addCard', column: 'well', text: 'x' }, ctx(H))
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  assert.ok(st.cards.every(c => !c.hidden))
-  // back to assess: allowed for host, cards stay revealed (consultation)
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'assess' }, ctx(H, true)))
+test('navigation cannot skip any private input or implicitly reveal it', () => {
+  const { st, host, peer, stage } = room()
+  const denied = (...stages) => {
+    for (const target of stages) {
+      assert.equal(canVisitStage(st, target), false, target)
+      assert.equal(stage(target), false, target)
+    }
+  }
+  assert.equal(st.peers[H].name, 'Alex')
+  assert.equal(host('revealWeather'), false)
+  assert.equal(host('revealCards'), false)
+  assert.equal(host('endVote'), false)
+  assert.equal(peer('setStage', { stage: 'weather' }), false)
+  assert.equal(peer('updateSettings', { votesPerPerson: 1 }), false)
+  assert.ok(peer('setWeather', { emoji: '☀️' }))
+  denied('assess', 'group', 'vote', 'discuss', 'done', 'invalid')
+  assert.equal(weatherVisible(st), false)
+  assert.ok(stage('weather'))
+  assert.ok(peer('setWeather', { emoji: '🌧️', word: 'meh' }))
+  denied('assess', 'done')
+  assert.equal(st.stage, 'weather')
+  assert.equal(peer('revealWeather'), false)
+  assert.ok(host('revealWeather'))
+  assert.equal(st.stage, 'weather')
+  assert.equal(weatherVisible(st), true)
+  assert.deepEqual([st.weather[P].emoji, st.weather[P].word], ['🌧️', 'meh'])
+  assert.equal(peer('setWeather', { emoji: '☀️' }), false)
+  denied('group', 'vote', 'discuss', 'done')
+  assert.ok(stage('assess'))
+  denied('group', 'done')
+  assert.ok(host('revealCards'))
   assert.equal(st.stage, 'assess')
-  assert.ok(st.cards.every(c => !c.hidden), 'already-revealed cards stay visible')
-  // back to lobby, then forward again
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'lobby' }, ctx(H, true)))
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true)))
+  assert.ok(stage('vote'), 'grouping is skippable once cards are public')
+  denied('discuss', 'done')
   assert.equal(st.stage, 'vote')
-  // non-host still cannot move stages at all
-  assert.equal(applyAction(st, { type: 'setStage', stage: 'lobby' }, ctx(P)), false)
+  assert.equal(votesVisible(st), false)
+  assert.ok(host('endVote'))
+  assert.equal(st.stage, 'vote')
+  assert.ok(stage('done'))
+  assert.ok(stage('lobby'))
+  assert.equal(weatherVisible(st), true)
+  assert.equal(votesVisible(st), true)
+  assert.equal(host('setWeather', { emoji: '🌤️' }), false)
+  assert.ok(stage('done'), 'previous reveals stay valid after backtracking')
 })
 
-test('migrateState upgrades v1 boolean votes to counts and adds hostKey/weatherRevealed', () => {
-  const old = { v: 1, votes: { a: { c1: true, c2: true }, b: { c1: true } }, votesOpen: undefined }
-  const s = migrateState(old)
-  assert.equal(s.v, 4)
-  assert.equal(s.votesOpen, false)
-  assert.equal(s.hostKey, null)
-  assert.equal(s.weatherRevealed, false)
-  assert.equal(s.votes.a.c1, 1)
-  assert.equal(voteCount(s, 'c1'), 2)
-  // idempotent on current state
-  const s2 = migrateState(s)
-  assert.equal(s2.v, 4)
-  assert.equal(s2.votes.a.c1, 1)
+test('only the author can edit or delete private Assess cards; reveal permanently locks cards', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  const [mine, theirs] = twoCards(r)
+  assert.deepEqual(visibleCards(st, H), [mine])
+  assert.deepEqual(visibleCards(st, P), [theirs])
+  assert.equal(peer('revealCards'), false)
+  assert.equal(host('editCard', { cardId: theirs.id, text: 'hijacked' }), false)
+  assert.equal(host('deleteCard', { cardId: theirs.id }), false)
+  assert.equal(canEditCard(st, theirs, P), true)
+  assert.ok(peer('editCard', { cardId: theirs.id, text: '  fix flaky CI  ' }))
+  assert.equal(theirs.text, 'fix flaky CI')
+  assert.ok(host('addCard', { column: 'try', text: 'draft' }))
+  assert.ok(host('deleteCard', { cardId: st.cards[2].id }))
+  assert.deepEqual(st.cards, [mine, theirs])
+
+  const assertLocked = () => {
+    assert.deepEqual(visibleCards(st, P), [mine, theirs])
+    assert.equal(canEditCard(st, theirs, P), false)
+    assert.equal(peer('editCard', { cardId: theirs.id, text: 'too late' }), false)
+    assert.equal(host('deleteCard', { cardId: mine.id }), false)
+    assert.equal(host('addCard', { column: 'try', text: 'too late' }), false)
+  }
+  assert.ok(host('revealCards'))
+  assertLocked()
+  assert.ok(stage('group'))
+  assertLocked()
+  assert.ok(stage('assess'))
+  assertLocked()
+})
+
+test('voting: valid participants can stack votes, eligibility includes budget, retracting restores it', () => {
+  const r = assess()
+  const { st, send, host, peer, stage } = r
+  const [mine, theirs] = twoCards(r)
+  assert.equal(canVoteFor(st, theirs, H), false)
+  assert.equal(host('castVote', ballot(theirs)), false)
+  group(r)
+  assert.ok(stage('vote'))
+  assert.ok(host('updateSettings', { votesPerPerson: 2 }))
+  assert.equal(canVoteFor(st, mine, H), false)
+  assert.equal(canVoteFor(st, theirs, Q), false)
+  assert.equal(host('castVote', ballot(mine)), false)
+  assert.equal(send(Q, 'castVote', ballot(theirs)), false)
+  assert.equal(host('castVote', ballot(theirs, 0)), false)
+  assert.equal(canVoteFor(st, theirs, H), true)
+  assert.ok(host('castVote', ballot(theirs)))
+  assert.ok(host('castVote', ballot(theirs)))
+  assert.equal(canVoteFor(st, theirs, H), false)
+  assert.equal(host('castVote', ballot(theirs)), false)
+  assert.equal(voteCount(st, theirs.id), 2)
+  assert.equal(totalCast(st, H), 2)
+  assert.equal(votesRemaining(st, H), 0)
+  assert.ok(host('castVote', ballot(theirs, -1)))
+  assert.equal(votesRemaining(st, H), 1)
+  assert.equal(host('castVote', ballot(mine, -1)), false)
+  assert.ok(host('updateSettings', { allowSelfVote: true }))
+  assert.equal(canVoteFor(st, theirs, P), true)
+  assert.ok(peer('castVote', ballot(theirs)))
+  assert.deepEqual(sortedByVotes(st), [theirs, mine])
+})
+
+test('vote reveal and backward navigation preserve the result and lock ballot settings', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  const [mine, theirs] = twoCards(r)
+  group(r)
+  assert.ok(stage('vote'))
+  assert.ok(host('castVote', ballot(theirs)))
+  assert.ok(peer('castVote', ballot(mine)))
+  assert.equal(allVoted(st), true)
+  assert.equal(votesVisible(st), false)
+  assert.equal(peer('endVote'), false)
+  assert.ok(host('endVote'))
+  for (const target of ['vote', 'discuss', 'done', 'lobby', 'vote']) {
+    assert.ok(stage(target))
+    assert.equal(votesVisible(st), true)
+    assert.equal(canVoteFor(st, theirs, H), false)
+    assert.equal(host('castVote', ballot(theirs)), false)
+    assert.equal(peer('castVote', ballot(mine, -1)), false)
+    assert.equal(host('updateSettings', { votesPerPerson: 1 }), false)
+    assert.equal(host('updateSettings', { allowSelfVote: true }), false)
+  }
+  assert.ok(host('updateSettings', { timerMinutes: 2 }))
+  assert.deepEqual(st.settings, { votesPerPerson: 5, timerMinutes: 2, allowSelfVote: false })
+  assert.deepEqual(st.cards.map(c => voteCount(st, c.id)), [1, 1])
+})
+
+test('departures preserve weather, attribution and every vote; a returning ID keeps its identity', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  const [mine, theirs] = twoCards(r)
+  group(r)
+  assert.ok(stage('vote'))
+  assert.ok(peer('castVote', ballot(mine)))
+  assert.ok(peer('castVote', ballot(mine)))
+  assert.ok(host('castVote', ballot(theirs)))
+  assert.ok(peer('setName', { name: 'Pat Green' }))
+  const identity = { ...st.peers[P] }
+  const weather = { ...st.weather[P] }
+  assert.ok(host('removePeer', { peerId: P }))
+  assert.equal(st.peers[P], undefined)
+  assert.deepEqual(participant(st, P), identity)
+  assert.equal(participants(st).length, 2)
+  assert.deepEqual(st.weather[P], weather)
+  assert.equal(voteCount(st, mine.id), 2)
+  assert.equal(totalCast(st, P), 2)
+  assert.equal(canVoteFor(st, mine, P), false)
+  assert.equal(peer('castVote', ballot(mine, -1)), false)
+  assert.ok(host('castVote', ballot(theirs, -1)))
+  assert.equal(allVoted(st), false, 'a departed ballot does not fill a live participant’s progress')
+  assert.ok(host('castVote', ballot(theirs)))
+  assert.equal(allVoted(st), true)
+  assert.ok(host('addPeer', { peerId: P, name: 'anon' }))
+  assert.deepEqual(st.peers[P], identity)
+  assert.equal(st.departed[P], undefined)
+  assert.equal(participants(st).length, 2)
+  assert.deepEqual(st.weather[P], weather)
+  assert.equal(votesRemaining(st, P), 3)
+  assert.equal(voteCount(st, mine.id), 2)
+})
+
+test('reidentification preserves a departed author’s contributions, including votes under both IDs', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  const [mine, theirs] = twoCards(r)
+  group(r)
+  assert.ok(stage('vote'))
+  assert.ok(peer('castVote', ballot(mine)))
+  assert.ok(peer('castVote', ballot(mine)))
+  assert.ok(host('addPeer', { peerId: Q, name: 'anon' }))
+  assert.ok(r.send(Q, 'castVote', ballot(mine)))
+  assert.ok(host('endVote'))
+  assert.ok(stage('discuss'))
+  assert.ok(peer('addNote', { cardId: theirs.id, text: 'Investigation notes' }))
+  assert.ok(peer('addActionItem', { cardId: theirs.id, ownerId: H, text: 'Pair on CI' }))
+  assert.ok(host('addActionItem', { cardId: theirs.id, ownerId: P, text: 'Fix CI' }))
+  const identity = { ...st.peers[P], id: Q }
+  const weather = { ...st.weather[P] }
+  assert.ok(host('removePeer', { peerId: P }))
+  assert.ok(reidentifyPeer(st, P, Q))
+  assert.deepEqual(participant(st, Q), identity)
+  assert.equal(participant(st, P), undefined)
+  assert.deepEqual(participants(st).map(p => p.id), [H, Q])
+  assert.deepEqual(st.weather[Q], weather)
+  assert.equal(st.weather[P], undefined)
+  assert.equal(st.votes[P], undefined)
+  assert.equal(totalCast(st, Q), 3)
+  assert.equal(voteCount(st, mine.id), 3)
+  assert.equal(theirs.authorId, Q)
+  assert.equal(st.notes[0].authorId, Q)
+  assert.deepEqual(st.actionItems.map(a => [a.authorId, a.ownerId]), [[Q, H], [H, Q]])
+  assert.ok(reidentifyPeer(st, H, 'new-host'))
+  assert.equal(st.hostId, 'new-host')
+  assert.equal(st.actionItems[0].ownerId, 'new-host')
+  assert.equal(st.actionItems[1].authorId, 'new-host')
+})
+
+test('discussion records only topics actually focused, with stable explicit targets and separate owners', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  const [first, second] = twoCards(r)
+  assert.ok(host('addCard', { column: 'try', text: 'Not focused' }))
+  const unfocused = st.cards[2]
+  discuss(r)
+  assert.ok(peer('setDiscussing', { cardId: first.id }))
+  assert.ok(peer('setDiscussing', { cardId: second.id }))
+  assert.ok(host('addNote', { cardId: first.id, text: 'Submitted after someone changed focus' }))
+  assert.ok(host('addActionItem', { cardId: first.id, ownerId: P, text: 'Set up the pipeline' }))
+  assert.ok(host('setDiscussing', { cardId: first.id }))
+  assert.ok(host('setDiscussing', { cardId: null }))
+  assert.equal(host('setDiscussing', { cardId: 'missing' }), false)
+  assert.equal(peer('addNote', { cardId: 'missing', text: 'Invalid topic' }), false)
+  assert.equal(peer('addActionItem', { cardId: 'missing', text: 'Invalid topic' }), false)
+  assert.equal(host('addActionItem', { cardId: second.id, ownerId: 'missing', text: 'Invalid owner' }), false)
+  assert.ok(host('removePeer', { peerId: P }))
+  assert.ok(host('addActionItem', { cardId: unfocused.id, ownerId: P, text: 'Confirm with Pat' }))
+  assert.ok(stage('done'))
+  assert.ok(host('addActionItem', { text: 'Post the summary' }))
+  assert.deepEqual(st.discussed, [first.id, second.id])
+  assert.deepEqual(st.notes.map(n => n.cardId), [first.id])
+  assert.deepEqual(st.actionItems.map(a => [a.cardId, a.authorId, a.ownerId]), [
+    [first.id, H, P], [unfocused.id, H, P], [null, H, null],
+  ])
+  assert.equal(st.discussing, null)
+  assert.ok(host('toggleActionItem', { id: st.actionItems[0].id }))
+  assert.equal(st.actionItems[0].done, true)
+})
+
+test('migration upgrades legacy booleans but does not publish private input based on stage', () => {
+  const st = migrateState({
+    v: 1, stage: 'done', peers: { [H]: { id: H, name: 'Alex', color: '#c98a7d' } },
+    cards: [{ id: 'c1', authorId: H, hidden: true }],
+    weather: { [H]: { emoji: '☀️' } }, votes: { a: { c1: true }, b: { c1: true, c2: false } },
+    notes: [{ text: 'Legacy general note' }], actionItems: [{ text: 'Legacy action', authorId: H }],
+  })
+  assert.equal(st.v, 5)
+  assert.equal(st.stage, 'weather')
+  assert.equal(st.hostKey, null)
+  assert.equal(weatherVisible(st), false)
+  assert.deepEqual(visibleCards(st, P), [])
+  assert.equal(votesVisible(st), false)
+  assert.equal(st.votes.a.c1, 1)
+  assert.equal(st.votes.b.c2, 0)
+  assert.equal(voteCount(st, 'c1'), 2)
+  assert.equal(st.peers[H].color, 'var(--group-1)')
+  assert.equal(st.notes[0].cardId, null)
+  assert.deepEqual(st.actionItems[0], { text: 'Legacy action', authorId: H, cardId: null, ownerId: null })
+  assert.deepEqual(st.discussed, [])
+  assert.deepEqual(migrateState(JSON.parse(JSON.stringify(st))), st)
+})
+
+test('migration keeps previously published results without leaking cards from a legacy backjump', () => {
+  const legacy = {
+    v: 4, stage: 'discuss', weatherRevealed: true, votesOpen: true,
+    peers: { [H]: { id: H, name: 'Alex', color: '#8aa5c2' } },
+    cards: [{ id: 'public', hidden: false, authorId: H }], discussing: 'public',
+    votes: { [P]: { public: 2 } },
+  }
+  const published = migrateState(structuredClone(legacy))
+  assert.equal(published.stage, 'discuss')
+  assert.equal(published.peers[H].color, 'var(--group-4)')
+  assert.equal(weatherVisible(published), true)
+  assert.equal(votesVisible(published), true)
+  assert.deepEqual(visibleCards(published, P).map(c => c.id), ['public'])
+  assert.deepEqual(published.discussed, ['public'])
+  assert.equal(voteCount(published, 'public'), 2)
+
+  legacy.cards.push({ id: 'private', hidden: true, authorId: H })
+  const mixed = migrateState(legacy)
+  assert.equal(mixed.stage, 'assess')
+  assert.equal(canVisitStage(mixed, 'group'), false)
+  assert.deepEqual(visibleCards(mixed, P), [])
+  assert.equal(canEditCard(mixed, mixed.cards[0], H), false)
+  assert.equal(canEditCard(mixed, mixed.cards[1], H), true)
 })
 
 test('host takeover: longest-joined survivor wins', () => {
@@ -197,9 +337,9 @@ test('host takeover: longest-joined survivor wins', () => {
     b: { id: 'b', joinedAt: 50 },
     c: { id: 'c', joinedAt: 300 },
   }
-  assert.equal(nextHostId(peers, 'c', 'b'), 'a') // b (host) left -> a (joined 100 < 300)
-  assert.equal(nextHostId(peers, 'a', 'b'), 'a') // a is next host
-  assert.equal(nextHostId(peers, 'x', 'a'), 'b') // a left -> b
+  assert.equal(nextHostId(peers, 'c', 'b'), 'a')
+  assert.equal(nextHostId(peers, 'a', 'b'), 'a')
+  assert.equal(nextHostId(peers, 'x', 'a'), 'b')
 })
 
 test('grouping: similar cards cluster, dissimilar do not', () => {
@@ -210,54 +350,37 @@ test('grouping: similar cards cluster, dissimilar do not', () => {
     { id: '2', text: 'friday deploy failed again' },
     { id: '3', text: 'standups too long' },
   ]
-  const clusters = clusterCards(cards)
-  assert.equal(clusters.length, 1)
-  assert.deepEqual(new Set(clusters[0]), new Set(['1', '2']))
+  assert.deepEqual(clusterCards(cards).map(ids => ids.sort()), [['1', '2']])
 })
 
-test('autoGroup action replaces groups and assigns cards (host only)', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  applyAction(st, { type: 'addCard', column: 'well', text: 'x' }, ctx(H)) // too late, stage is group
-  st.cards.push({ id: 'cX', column: 'well', text: 'deploy broke friday', authorId: H, hidden: false, groupId: null, createdAt: 1 })
-  st.cards.push({ id: 'cY', column: 'well', text: 'friday deploy broke again', authorId: P, hidden: false, groupId: null, createdAt: 2 })
-  st.cards.push({ id: 'cZ', column: 'well', text: 'nice lunch', authorId: P, hidden: false, groupId: null, createdAt: 3 })
-  assert.equal(applyAction(st, { type: 'autoGroup' }, ctx(P)), false, 'non-host cannot auto-group')
-  assert.ok(applyAction(st, { type: 'autoGroup' }, ctx(H, true)))
-  assert.equal(st.groups.length, 1)
-  assert.equal(st.cards.find(c => c.id === 'cX').groupId, st.groups[0].id)
-  assert.equal(st.cards.find(c => c.id === 'cY').groupId, st.groups[0].id)
-  assert.equal(st.cards.find(c => c.id === 'cZ').groupId, null)
-})
-
-test('stages list order', () => {
-  assert.deepEqual(STAGES, ['lobby', 'weather', 'assess', 'group', 'vote', 'discuss', 'done'])
-})
-
-test('weather: picks save immediately, reveal is host-only + weather-stage-only, reveal locks picks', () => {
-  const st = mk()
-  applyAction(st, { type: 'addPeer', peerId: P, name: 'Pat' }, ctx(H, true))
-  // reveal not possible outside the weather stage
-  assert.equal(applyAction(st, { type: 'revealWeather' }, ctx(H, true)), false, 'no reveal in lobby')
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'weather' }, ctx(H, true)))
-  // non-host cannot reveal
-  assert.equal(applyAction(st, { type: 'revealWeather' }, ctx(P)), false, 'peer cannot reveal')
-  // picks save and can be changed before the reveal
-  assert.ok(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)))
-  assert.ok(applyAction(st, { type: 'setWeather', emoji: '🌧️', word: 'meh' }, ctx(P)))
-  assert.equal(st.weather[P].emoji, '🌧️')
-  assert.equal(weatherVisible(st), false, 'hidden during weather stage before reveal')
-  // host reveals
-  assert.ok(applyAction(st, { type: 'revealWeather' }, ctx(H, true)))
-  assert.equal(st.weatherRevealed, true)
-  assert.equal(weatherVisible(st), true)
-  // locked after reveal — even for the host
-  assert.equal(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)), false, 'locked after reveal')
-  assert.equal(applyAction(st, { type: 'setWeather', emoji: '⛈️' }, ctx(H, true)), false, 'host locked too')
-  assert.equal(st.weather[P].emoji, '🌧️')
-  // still rejected in later stages
-  assert.ok(applyAction(st, { type: 'setStage', stage: 'assess' }, ctx(H, true)))
-  assert.equal(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)), false, 'no picks in assess')
-  assert.equal(weatherVisible(st), true, 'visible once past the weather stage')
+test('auto-group never edits manual groups; starting Vote locks every grouping action', () => {
+  const r = assess()
+  const { st, host, peer, stage } = r
+  for (const text of ['deploy broke friday again', 'deploy broke friday', 'friday deploy broke yet again', 'nice lunch']) {
+    assert.ok(peer('addCard', { column: 'well', text }))
+  }
+  const [manualCard, autoA, autoB, unrelated] = st.cards
+  group(r)
+  assert.equal(canGroup(st), true)
+  assert.ok(peer('createGroup', { title: 'Manual' }))
+  const manual = { ...st.groups[0] }
+  assert.ok(peer('moveCard', { cardId: manualCard.id, groupId: manual.id }))
+  assert.equal(peer('autoGroup'), false)
+  assert.ok(host('autoGroup'))
+  assert.deepEqual(st.groups[0], manual)
+  assert.equal(manualCard.groupId, manual.id)
+  assert.equal(autoA.groupId, st.groups[1].id)
+  assert.equal(autoB.groupId, autoA.groupId)
+  assert.equal(unrelated.groupId, null)
+  assert.equal(host('autoGroup'), false, 'no regrouping when no similar cards remain ungrouped')
+  assert.ok(stage('vote'))
+  assert.ok(stage('group'))
+  assert.equal(canGroup(st), false)
+  assert.equal(host('createGroup', { title: 'Too late' }), false)
+  assert.equal(peer('renameGroup', { groupId: manual.id, title: 'Too late' }), false)
+  assert.equal(host('deleteGroup', { groupId: manual.id }), false)
+  assert.equal(peer('moveCard', { cardId: manualCard.id, groupId: null }), false)
+  assert.equal(host('autoGroup'), false)
+  assert.deepEqual(st.groups[0], manual)
+  assert.equal(manualCard.groupId, manual.id)
 })
