@@ -44,7 +44,7 @@ async function newPage(tag) {
 }
 
 try {
-  // --- page 1: join-by-code mezzanine, then a full retro as the joining host ---
+  // An unknown code never creates a room. Only the explicit create flow hosts.
   const page = await newPage('main')
   await page.goto(BASE + '/index.html', { waitUntil: 'load' })
 
@@ -64,19 +64,24 @@ try {
   assert((await page.$eval('label[for="joinCodeInput"]', el => el.textContent)).trim() === 'Room code', 'code input is labeled "Room code"')
   await page.screenshot({ path: `${SHOTS}/1-landing.png` })
 
-  // join by code -> mezzanine preview
+  await page.click('form[data-form="createRoom"] button')
+  assert(await page.evaluate(() => document.activeElement.id === 'nameInput' && !window.__tergo.ui.room), 'missing name focuses the shared field instead of creating a room')
   await page.type('#nameInput', 'Bob')
-  await page.type('form[data-form="joinCode"] input[data-draft="joinCode"]', 'SMOKE001')
+  await page.type('#joinCodeInput', 'abc')
   await page.click('form[data-form="joinCode"] button')
-  assert(await waitFor(page, () => !!document.querySelector('.preview-card'), 8000, 'mezzanine renders'), 'code join shows mezzanine preview')
-  assert((await page.$eval('.bigcode', el => el.textContent)).trim() === 'SMOKE001', 'mezzanine shows the 8-char room code')
-  assert(await waitFor(page, () => document.querySelector('.preview-card') && !document.querySelector('.preview-card .peers'), 8000, 'empty room'), 'mezzanine empty room shows no peer chips')
-  assert(await waitFor(page, () => document.querySelector('.preview-card')?.innerText.includes('Lobby'), 8000, 'stage shown'), 'mezzanine shows current stage')
-  assert((await page.$$('.preview-card .stepper .step')).length === 7, 'mezzanine stepper shows all 7 stages')
+  assert(await page.$eval('#joinCodeInput', input => !input.validity.valid), 'a short code cannot start a lookup')
+  await page.type('#joinCodeInput', 'defgh')
+  await page.click('form[data-form="joinCode"] button')
+  assert(await waitFor(page, () => !!document.querySelector('.preview-card'), 5000, 'preview'), 'code opens room preview')
+  assert((await page.$eval('.bigcode', el => el.textContent)).trim() === 'ABCDEFGH', 'preview shows the full code')
+  assert(await page.$eval('[data-act="confirmJoin"]', b => b.disabled), 'cannot join before discovery')
   await page.screenshot({ path: `${SHOTS}/1b-mezzanine.png` })
-  await page.click('button[data-act="confirmJoin"]')
-  assert(await waitFor(page, () => window.__tergo.ui.room === 'SMOKE001' && window.__tergo.ui.preview === null && !!window.__tergo.session.state, 8000, 'joined'), 'confirm joins the room (8-char code, preview cleared)')
-  assert(await waitFor(page, () => window.__tergo.session.state.peers[window.__tergo.session.selfId]?.name === 'Bob', 5000, 'name set'), 'joiner name applied on confirm')
+  await page.click('[data-act="cancelPreview"]')
+  assert(await page.$eval('#nameInput', el => el.value === 'Bob'), 'back from lookup retains display name')
+  await page.click('form[data-form="createRoom"] button')
+  assert(await waitFor(page, () => window.__tergo.session?.status === 'host', 5000, 'host'), 'create registers the host')
+  assert(await page.$eval('#roomCode', el => /^[A-HJKMNP-Z2-9]{8}$/.test(el.textContent)), 'room code has eight unambiguous characters')
+  assert(await page.$eval('.people .pname', el => el.textContent === 'Bob'), 'creator name is the live host name')
   assert(await page.$('.stepper') !== null && (await page.$$('.stepper .step')).length === 7, 'room view stepper renders')
   assert(await page.$('.sidebar') !== null, 'right sidebar renders')
   assert((await page.$eval('.sidebar', el => getComputedStyle(el).borderRadius)) === '0px', 'people sidebar is sharp-cornered (straight top rule)')
@@ -86,34 +91,35 @@ try {
   assert(await page.$('.topbar .peers') === null, 'top bar no longer holds the people chips')
   assert(await page.$('.topbar .themeswitch') !== null && (await page.$$('.topbar .themeswitch button')).length === 3, 'theme switch renders in the room top bar')
   const lobbyText = (await page.$eval('#view', el => el.innerText)).toLowerCase()
-  assert(lobbyText.includes('your display name') && lobbyText.includes('smoke001'), 'lobby shows the display-name field and the room code')
-
-  // --- page 2: Back from mezzanine, then create-room form yields an 8-char code ---
-  const page2 = await newPage('second')
-  await page2.goto(BASE + '/index.html', { waitUntil: 'load' })
-  await page2.type('#nameInput', 'Eve')
-  await page2.type('form[data-form="joinCode"] input[data-draft="joinCode"]', 'OTHER999')
-  await page2.click('form[data-form="joinCode"] button')
-  assert(await waitFor(page2, () => !!document.querySelector('.preview-card'), 8000, 'p2 mezzanine'), 'second page mezzanine renders')
-  await page2.click('button[data-act="cancelPreview"]')
-  assert(await waitFor(page2, () => !!document.querySelector('.joinpanel') && !window.__tergo.ui.room && !window.__tergo.ui.preview, 5000, 'p2 back'), 'Back from mezzanine returns to landing')
-  await page2.evaluate(() => { const el = document.querySelector('#nameInput'); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })) })
-  await page2.type('#nameInput', 'Alice')
-  await page2.click('form[data-form="createRoom"] button')
-  assert(await waitFor(page2, () => window.__tergo?.ui?.room?.length === 8, 8000, 'p2 room created'), 'create-room form creates an 8-character room')
-  await page2.close()
-
-  // --- full retro flow on page 1 ---
+  assert(lobbyText.includes('your display name') && lobbyText.includes('copy invite link'), 'lobby offers name editing and an invitation')
+  assert(await page.$eval('[data-stage="assess"]', el => el.disabled), 'stepper cannot skip weather reveal')
+  const phone = async stage => {
+    await page.setViewport({ width: 390, height: 844 })
+    assert(await page.evaluate(() => {
+      const current = document.querySelector('.step.cur').getBoundingClientRect()
+      return current.left >= 0 && current.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
+    }), `${stage} fits a phone with its active step visible`)
+    await page.screenshot({ path: `${SHOTS}/${stage}-phone.png` })
+  }
+  const desktop = () => page.setViewport({ width: 1280, height: 900 })
+  await phone('lobby')
+  await desktop()
   await page.screenshot({ path: `${SHOTS}/2-lobby.png` })
 
   // lobby -> weather
-  await sub(page, { type: 'setStage', stage: 'weather' })
+  await page.click('[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'weather', 5000, 'weather'), 'stage=weather')
   // picking an emoji saves immediately — no check-in click
   await page.click('.wbtn[data-emoji="☀️"]')
   assert(await waitFor(page, () => window.__tergo.session.state.weather[window.__tergo.session.selfId]?.emoji === '☀️', 5000, 'pick saved'), 'picking an emoji saves the weather right away')
   // ...but the report stays hidden until the host reveals it
   assert(await page.$('.weatherlist .w') === null, 'weather list hidden before reveal')
+  await phone('weather')
+  assert(await page.$$eval('.wbtn', buttons => new Set(buttons.map(b => b.offsetTop)).size === 1), 'five weather options share the same scale')
+  await page.click('[data-act="back"]')
+  assert(await page.$eval('.people', el => !el.innerText.includes('☀')), 'back to lobby never exposes a private pick')
+  await page.click('[data-act="next"]')
+  await desktop()
   assert(await page.$('button[data-act="revealWeather"]') !== null, 'host gets a reveal button before settling')
   await page.click('button[data-act="revealWeather"]')
   assert(await waitFor(page, () => window.__tergo.session.state.weatherRevealed === true, 5000, 'revealed'), 'host reveals the weather')
@@ -140,21 +146,44 @@ try {
   // submit the card via the form button
   await page.click('form[data-form="addCard"][data-column="well"] button')
   assert(await waitFor(page, () => !!document.querySelector('.col .card'), 5000, 'card renders'), 'added card renders in column')
+  await page.click('[data-act="editCard"]')
+  await page.keyboard.press('End')
+  await page.keyboard.type(' afternoon')
+  await sub(page, { type: 'setName', name: 'Bob' })
+  assert(await page.$eval('.editing textarea', el => el.value === 'friday deploy broke afternoon'), 'remote renders keep an in-progress card edit')
+  await page.click('[data-act="cancelEdit"]')
+  await page.click('[data-act="editCard"]')
+  assert(await page.$eval('.editing textarea', el => el.value === 'friday deploy broke'), 'cancel discards unsaved edits')
+  await page.click('[data-act="cancelEdit"]')
   await sub(page, { type: 'addCard', column: 'notwell', text: 'friday deploy broke again' })
   await sub(page, { type: 'addCard', column: 'try', text: 'deploys need a smoke test' })
   await waitFor(page, () => document.querySelectorAll('.col .card').length === 3, 5000, '3 cards')
   await page.screenshot({ path: `${SHOTS}/3-assess.png` })
+  await phone('assess')
+  await desktop()
 
-  // group
-  await sub(page, { type: 'setStage', stage: 'group' })
+  assert(await page.$$eval('.col', cols => cols[0].offsetTop === cols[1].offsetTop && cols[2].offsetTop === cols[3].offsetTop && cols[0].offsetTop !== cols[2].offsetTop), 'four prompts use a balanced desktop grid')
+  await page.click('[data-act="revealCards"]')
+  assert(await page.$('.board') && !await page.$('.addcard, [data-act="editCard"]'), 'card reveal locks writing before advancing')
+  await page.click('[data-act="next"]')
   await waitFor(page, () => window.__tergo.session.state.stage === 'group', 5000, 'group')
   await page.click('button[data-act="autoGroup"]')
   assert(await waitFor(page, () => document.querySelectorAll('.groupbox').length >= 1, 5000, 'groups render'), 'auto-group renders group boxes')
+  const groupId = await page.$eval('.groupbox', el => el.dataset.group)
+  await page.select('#ungrouped select[data-move]', groupId)
+  assert((await page.$$('.groupbox .card')).length === 3, 'a card can move without dragging')
+  await page.focus('[data-act="editGroup"]')
+  await page.keyboard.press('Enter')
+  assert(await page.evaluate(() => document.activeElement.matches('[data-form="renameGroup"] input')), 'keyboard rename focuses the group title')
+  await page.click('[data-act="cancelEdit"]')
+  await phone('group')
+  await desktop()
   await page.screenshot({ path: `${SHOTS}/4-group.png` })
 
   // vote: pips + −/+/count stepper (self-vote allowed so a solo host can vote)
+  await page.click('[data-act="next"]')
+  assert(!await page.$('[data-act="vote"]:enabled'), 'no usable plus on your own cards when self-voting is off')
   await sub(page, { type: 'updateSettings', allowSelfVote: true })
-  await sub(page, { type: 'setStage', stage: 'vote' })
   await waitFor(page, () => window.__tergo.session.state.stage === 'vote', 5000, 'vote')
   assert(await page.$('.votebar') !== null, 'votebar renders')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '5', 'vote budget starts at 5')
@@ -173,7 +202,15 @@ try {
   await page.click(minusSel)
   assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 1, 5000, '1 vote'), 'minus button withdraws a vote')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget restored after withdraw')
+  await page.click('.cards .card:nth-child(2) [data-act="vote"]')
   await page.screenshot({ path: `${SHOTS}/5-vote.png` })
+  await phone('vote')
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }))
+  assert(await page.evaluate(() => {
+    const budget = document.querySelector('#votesLeft').getBoundingClientRect()
+    return budget.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && budget.bottom < innerHeight
+  }), 'sticky voting budget clears mobile navigation while scrolling')
+  await desktop()
 
   // votes stay private until the host reveals them; the reveal locks voting
   assert(await page.$('.card .votes') === null, 'vote counts hidden before reveal (even with everyone voted)')
@@ -181,9 +218,10 @@ try {
   await page.click('button[data-act="endVote"]')
   assert(await waitFor(page, () => window.__tergo.session.state.votesOpen === true, 5000, 'votesOpen'), 'host reveals the votes')
   assert(await waitFor(page, () => document.querySelector('.card .votes') !== null, 5000, 'counts visible'), 'vote counts render after reveal')
-  assert((await page.$eval(plusSel, b => b.disabled)), 'vote buttons locked after reveal')
-  const voteNext = (await page.$eval('button[data-act="next"]', el => el.textContent)).trim()
-  assert(voteNext.includes('See results'), `after reveal the button only goes next (got "${voteNext}")`)
+  assert(!await page.$('.votestep, .votebar, [data-setting]'), 'results replace voting controls and budget')
+  assert(await page.$eval('.vote-overall', el => el.innerText.includes('tied')), 'a split result names the tie')
+  assert(await page.$$eval('.rank', ranks => ranks[0].innerText === ranks[1].innerText && ranks[1].innerText !== ranks[2].innerText), 'equal totals share a rank')
+  await page.screenshot({ path: `${SHOTS}/5b-results.png` })
   await page.click('button[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'discuss', 5000, 'next'), 'next advances to discuss')
   await page.click('.cards .card[data-act="discuss"]')
@@ -192,14 +230,38 @@ try {
   const timer = await page.$eval('#timerText', el => el.textContent)
   assert(/^\d+:\d{2}$/.test(timer), `timer ticking (${timer})`)
   await page.screenshot({ path: `${SHOTS}/6-discuss.png` })
+  await phone('discuss')
+  await desktop()
+  const topic = await page.$eval('.hl-text', el => el.textContent)
+  await page.type('form[data-form="note"] [data-draft]', 'Keep the checklist')
+  await page.click('.cards > li:nth-child(2) > [data-act="discuss"]')
+  assert(await page.$eval('form[data-form="note"] [data-draft]', el => el.value === ''), 'another topic never inherits the note draft')
+  await page.click('.cards > li:first-child > [data-act="discuss"]')
+  assert(await page.$eval('form[data-form="note"] [data-draft]', el => el.value === 'Keep the checklist'), 'returning restores the original topic draft')
+  await page.click('form[data-form="note"] button')
+  assert(await page.evaluate(text => {
+    const st = window.__tergo.session.state
+    return st.cards.find(c => c.id === st.notes[0]?.cardId)?.text === text
+  }, topic), 'saved note belongs to its original topic')
 
   // done / summary (e2e relies on .summary innerText)
-  await sub(page, { type: 'addActionItem', text: 'add smoke test after deploys' })
-  await sub(page, { type: 'setStage', stage: 'done' })
+  const ownerId = await page.evaluate(() => window.__tergo.session.selfId)
+  await page.type('[data-form="actionItem"] textarea', 'add smoke test after deploys')
+  await page.select('[data-form="actionItem"] select', ownerId)
+  await sub(page, { type: 'setName', name: 'Bob' })
+  await page.click('[data-form="actionItem"] button')
+  assert(await page.evaluate(() => {
+    const st = window.__tergo.session.state
+    return st.actionItems[0]?.ownerId === st.hostId && st.actionItems[0].cardId === st.discussing
+  }), 'action keeps its selected owner and topic after a re-render')
+  await page.click('[data-act="next"]')
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'done', 5000, 'done'), 'stage=done')
   const summary = await page.$eval('.summary', el => el.innerText)
-  assert(summary.includes('smoke test'), 'summary shows action item')
+  assert(summary.includes('smoke test') && summary.includes('Owner: Bob'), 'summary shows action item and owner')
   assert(summary.includes('friday deploy'), 'summary shows cards')
+  assert(summary.includes('Keep the checklist'), 'discussion notes survive into the summary')
+  await phone('summary')
+  await desktop()
   await page.screenshot({ path: `${SHOTS}/7-summary.png` })
 
   // theme switch: 3 steps, follows the OS on "system", forced steps beat the OS and persist
