@@ -44,7 +44,9 @@ export function renderApp(root, session, ui) {
   const active = document.activeElement
   const selector = same && root.contains(active) && focusSelector(active)
   const caret = selector && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null
-  const scrollY = same && !topicChanged ? window.scrollY : 0
+  const retainPosition = same && !topicChanged
+  const scrollY = retainPosition ? window.scrollY : 0
+  const activityScroll = retainPosition && root.querySelector('.layout')?.scrollTop
   root.dataset.topic = topic
   const settingsOpen = same && root.querySelector('.settings')?.open
   root.dataset.screen = screen
@@ -58,6 +60,7 @@ export function renderApp(root, session, ui) {
     el?.focus({ preventScroll: true })
     if (caret && el?.setSelectionRange) el.setSelectionRange(...caret)
   }
+  if (activityScroll) root.querySelector('.layout').scrollTop = activityScroll
   if (window.scrollY !== scrollY) window.scrollTo({ top: scrollY, behavior: 'instant' })
 }
 
@@ -110,7 +113,7 @@ function renderRoom(root, session, ui) {
         ${peopleList(st)}
         ${session.status === 'host-left' ? '<p class="status dim" role="status">Host left. Choosing a new host…</p>' : ''}
       </aside>
-    </div>` : `<main class="panel">${lookupStatus(session)}<button data-act="cancelPreview">← Back</button></main>`}`
+    </div>${hostBar(st, session)}` : `<main class="panel">${lookupStatus(session)}<button data-act="cancelPreview">← Back</button></main>`}`
 }
 
 function renderLanding(root, ui) {
@@ -198,7 +201,6 @@ function lobbyView(st, session, ui) {
           <label class="setrow"><span class="setlbl">Allow voting for own cards</span><input type="checkbox" data-setting="allowSelfVote" ${st.settings.allowSelfVote ? 'checked' : ''} ${st.votesOpen ? 'disabled' : ''}></label>
         </div>
       </details>` : ''}
-      ${hostBar(st, session, st.weatherRevealed ? 'View weather' : 'Start retro')}
     </section>`
 }
 
@@ -227,7 +229,6 @@ function weatherView(st, session) {
       const w = st.weather[p.id]
       return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span>${shown && w ? `${esc(w.word)}<span class="w">${w.emoji}</span>` : `<span class="dim">${w ? 'Checked in' : shown ? 'No pick' : 'Waiting'}</span>`}</li>`
     }).join('')}</ul>
-    ${hostBar(st, session, 'Start assessing')}
   </section>`
 }
 

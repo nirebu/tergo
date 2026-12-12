@@ -1,6 +1,6 @@
 import { MAX_NOTE, MAX_TEXT } from './state.js'
 import { discussionRecord, summaryRecord, ownerName, participantName, voteLabel } from './export.js'
-import { esc, hostBar } from './view.js'
+import { esc } from './view.js'
 
 const draftKey = (field, cardId) => `${field}:${cardId}`
 const rankLabel = topic => `${topic.tied ? 'Tied at' : 'Rank'} ${topic.rank}`
@@ -10,7 +10,7 @@ function topicMeta(st, { card, column, group, votes }) {
   return `<div class="topic-meta">
     <span>${esc(participantName(st, card.authorId))}</span>
     ${column ? `<span>${esc(column)}</span>` : ''}
-    ${group ? `<span>${esc(group)}</span>` : ''}
+    ${group && group !== card.text ? `<span>Group: ${esc(group)}</span>` : ''}
     ${votes != null ? `<span class="votes">${voteLabel(votes)}</span>` : ''}
   </div>`
 }
@@ -44,7 +44,7 @@ function capture(st, { card, notes, actions }, people, ui) {
   return `<div class="topic-capture">
     <section class="panel topic-notes" aria-labelledby="topic-notes">
       <h3 id="topic-notes">Notes</h3>
-      ${notes.length ? notesList(st, notes) : '<p class="dim">No notes yet.</p>'}
+      ${notes.length ? notesList(st, notes) : ''}
       <form data-form="note" data-card-id="${esc(card.id)}" class="topic-form">
         <label><span>Note for this topic</span>
           <textarea name="text" data-draft="${esc(note)}" rows="2" maxlength="${MAX_NOTE}" required>\n${esc(ui.drafts[note])}</textarea>
@@ -54,7 +54,7 @@ function capture(st, { card, notes, actions }, people, ui) {
     </section>
     <section class="panel actionitems" aria-labelledby="topic-actions">
       <h3 id="topic-actions">Action items</h3>
-      ${actions.length ? actionList(st, actions) : '<p class="dim">No actions yet.</p>'}
+      ${actions.length ? actionList(st, actions) : ''}
       <form data-form="actionItem" data-card-id="${esc(card.id)}" class="topic-form">
         <label><span>Action for this topic</span>
           <textarea name="text" data-draft="${esc(text)}" rows="2" maxlength="${MAX_TEXT}" required>\n${esc(ui.drafts[text])}</textarea>
@@ -111,7 +111,6 @@ export function discussView(st, session, ui) {
         </button>
       </li>`).join('')}</ol>` : '<p class="dim">Nothing in the queue.</p>'}
     </section>
-    ${hostBar(st, session, 'Finish & summarize')}
   </section>`
 }
 

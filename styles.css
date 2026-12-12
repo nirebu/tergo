@@ -336,10 +336,22 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
 .settings input[type="number"] { width: 84px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
 .settings input[type="checkbox"] { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
 .hostbar {
-  position: sticky; bottom: 0; z-index: 5; margin-top: 20px;
-  display: flex; gap: 10px; justify-content: flex-end;
-  background: var(--panel); border: 1px solid var(--line);
-  padding: 9px 12px; box-shadow: var(--shadow); width: fit-content; margin-left: auto;
+  display: flex; gap: 10px; justify-content: flex-end; padding: 12px 0;
+  border-top: 1px solid var(--line); margin-top: 6px;
+}
+@media (min-width: 1000px) {
+  .hostbar { margin-right: 272px; }
+}
+/* Reserve real space for host controls. Only the activity scrolls between
+   them and the mast; nothing floats over a card or a focused field. */
+@media (min-height: 501px) {
+  #app:has(> .hostbar) {
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+    max-height: 100dvh; padding-bottom: 0;
+  }
+  #app:has(> .hostbar) .layout { overflow-y: auto; padding: 2px 0 12px; scroll-padding-block: 12px; }
+  #app:has(> .hostbar) .sidebar { top: 0; }
+  #app:has(> .hostbar) .layout > * { flex-shrink: 0; }
 }
 
 /* --- weather ---------------------------------------------------------------- */
@@ -581,7 +593,7 @@ body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; width:
   .mast .themeswitch button { padding: 5px; }
 }
 @media (max-height: 500px) {
-  .mast, .hostbar { position: static; }
+  .mast { position: static; }
   html { scroll-padding-block: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {

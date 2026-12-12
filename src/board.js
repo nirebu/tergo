@@ -2,7 +2,7 @@ import {
   COLUMNS, canEditCard, canGroup, canVoteFor, participant, sortedByVotes,
   totalCast, visibleCards, voteCount, votesRemaining, votesVisible,
 } from './state.js'
-import { esc, hostBar, isHost } from './view.js'
+import { esc, isHost } from './view.js'
 
 function moveMenu(st, card) {
   if (!st.groups.length) return ''
@@ -69,7 +69,7 @@ export function assessView(st, session, ui) {
     <h2>Assess</h2>
     ${st.cardsRevealed ? `<p>${shown.length} cards revealed. Writing is closed.</p>` : `
       <p class="dim">Write independently. Teammates won’t see your cards on the board until the host reveals them.</p>
-      ${isHost(session) ? `<p class="progress" role="status">${peers.filter(id => authors.has(id)).length} of ${peers.length} people have added cards</p>` : ''}`}
+      ${isHost(session) ? `<p class="progress" role="status">Contributors: ${peers.filter(id => authors.has(id)).length} of ${peers.length}</p>` : ''}`}
     <div class="board">${COLUMNS.map(col => {
       const cards = shown.filter(c => c.column === col.id)
       return `<div class="col" style="--c:${col.color}">
@@ -81,7 +81,6 @@ export function assessView(st, session, ui) {
         <div class="cards">${cards.map(c => cardEl(st, session, ui, c)).join('') || (st.cardsRevealed ? '<span class="dim">No cards</span>' : '')}</div>
       </div>`
     }).join('')}</div>
-    ${hostBar(st, session, 'Group cards')}
   </section>`
 }
 
@@ -119,7 +118,6 @@ export function groupView(st, session, ui) {
         ${list(st.cards.filter(c => c.groupId === g.id), editable ? 'Move or drop cards here' : 'No cards')}
       </div>`).join('') || `<div class="empty">${editable ? 'Your groups will appear here' : 'No groups'}</div>`}</div>
     </div>
-    ${hostBar(st, session, 'Start voting')}
   </section>`
 }
 
@@ -147,7 +145,6 @@ export function voteView(st, session, ui) {
         previous = count
         return cardEl(st, session, ui, card, rank)
       }).join('')}</div>
-      ${hostBar(st, session, 'Discuss results')}
     </section>`
   }
   const peers = Object.values(st.peers)
@@ -156,10 +153,9 @@ export function voteView(st, session, ui) {
     <div class="cards">${cards.map(c => cardEl(st, session, ui, c)).join('')}</div>` : ''
   return `<section><h2>Choose what to discuss</h2>
     <p class="dim">Spread your votes or stack them on one card.${st.settings.allowSelfVote ? '' : ' You can’t vote for your own cards.'} Votes stay hidden until the host reveals them.</p>
-    <p class="progress">${voted.length} of ${peers.length} people have voted${voted.length ? ` · ${voted.map(p => esc(p.name)).join(', ')}` : ''}</p>
+    <p class="progress">Voted: ${voted.length} of ${peers.length}${voted.length ? ` · ${voted.map(p => esc(p.name)).join(', ')}` : ''}</p>
     ${st.groups.map(g => section(g.title, st.cards.filter(c => c.groupId === g.id))).join('')}
     ${section('Ungrouped', st.cards.filter(c => !c.groupId))}
     ${st.cards.length ? '' : '<div class="empty">No cards to vote on</div>'}
-    ${hostBar(st, session, 'Discuss results')}
   </section>`
 }

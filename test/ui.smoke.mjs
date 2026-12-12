@@ -95,11 +95,13 @@ try {
   assert(await page.$eval('[data-stage="assess"]', el => el.disabled), 'stepper cannot skip weather reveal')
   const phone = async stage => {
     await page.setViewport({ width: 390, height: 844 })
+    await page.click('.themeswitch [data-theme="dark"]')
     assert(await page.evaluate(() => {
       const current = document.querySelector('.step.cur').getBoundingClientRect()
       return current.left >= 0 && current.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
     }), `${stage} fits a phone with its active step visible`)
     await page.screenshot({ path: `${SHOTS}/${stage}-phone.png` })
+    await page.click('.themeswitch [data-theme="system"]')
   }
   const desktop = () => page.setViewport({ width: 1280, height: 900 })
   await phone('lobby')
@@ -157,7 +159,8 @@ try {
   await page.click('[data-act="cancelEdit"]')
   await sub(page, { type: 'addCard', column: 'notwell', text: 'friday deploy broke again' })
   await sub(page, { type: 'addCard', column: 'try', text: 'deploys need a smoke test' })
-  await waitFor(page, () => document.querySelectorAll('.col .card').length === 3, 5000, '3 cards')
+  await sub(page, { type: 'addCard', column: 'continue', text: 'pair on tricky migrations' })
+  await waitFor(page, () => document.querySelectorAll('.col .card').length === 4, 5000, '4 cards')
   await page.screenshot({ path: `${SHOTS}/3-assess.png` })
   await phone('assess')
   await desktop()
@@ -203,13 +206,36 @@ try {
   assert(await waitFor(page, () => window.__tergo.session.state && Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 1, 5000, '1 vote'), 'minus button withdraws a vote')
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget restored after withdraw')
   await page.click('.cards .card:nth-child(2) [data-act="vote"]')
+  const contrast = () => page.$$eval('.card .coltag', tags => {
+    const luminance = color => {
+      // Chromium serializes color-mix as color(srgb ...) and solid colors as rgb(...).
+      const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number)
+      return rgb.map(n => color.startsWith('rgb') ? n / 255 : n)
+        .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+        .reduce((l, n, i) => l + n * [0.2126, 0.7152, 0.0722][i], 0)
+    }
+    return tags.map(tag => {
+      const fg = luminance(getComputedStyle(tag).color)
+      const bg = luminance(getComputedStyle(tag.closest('.card')).backgroundColor)
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+    })
+  })
+  const ratios = await contrast()
+  assert(ratios.length === 4 && Math.min(...ratios) >= 4.5, `light card categories meet AA (minimum ${Math.min(...ratios).toFixed(2)}:1)`)
+  await page.click('.themeswitch [data-theme="dark"]')
+  const nightRatios = await contrast()
+  assert(nightRatios.length === 4 && Math.min(...nightRatios) >= 4.5, `dark card categories meet AA (minimum ${Math.min(...nightRatios).toFixed(2)}:1)`)
+  await page.click('.themeswitch [data-theme="system"]')
   await page.screenshot({ path: `${SHOTS}/5-vote.png` })
   await phone('vote')
-  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }))
   assert(await page.evaluate(() => {
+    const activity = document.querySelector('.layout')
+    activity.scrollTop = activity.scrollHeight
     const budget = document.querySelector('#votesLeft').getBoundingClientRect()
-    return budget.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && budget.bottom < innerHeight
-  }), 'sticky voting budget clears mobile navigation while scrolling')
+    const footer = document.querySelector('.hostbar').getBoundingClientRect()
+    return activity.scrollTop > 0 && budget.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+      budget.bottom <= activity.getBoundingClientRect().top && activity.getBoundingClientRect().bottom <= footer.top && footer.bottom <= innerHeight
+  }), 'mobile voting scrolls between the visible budget and host controls without overlap')
   await desktop()
 
   // votes stay private until the host reveals them; the reveal locks voting
