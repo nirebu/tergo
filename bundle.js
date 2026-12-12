@@ -79,11 +79,15 @@
         </form>
       </div>
       ${o?`
-      <details class="settings" open><summary>Retro settings</summary>
-        <label>Votes per person <input type="number" min="1" max="20" data-setting="votesPerPerson" value="${e.settings.votesPerPerson}"></label>
-        <label>Discussion timer (min) <input type="number" min="1" max="60" data-setting="timerMinutes" value="${e.settings.timerMinutes}"></label>
-        <label class="chk"><input type="checkbox" data-setting="allowSelfVote" ${e.settings.allowSelfVote?"checked":""}> allow voting for own cards</label>
-      </details>`:""}
+      <div class="settings">
+        <span class="fldlbl">Retro settings</span>
+        <p class="nb-hint">Tune the retro for this room \u2014 changes sync to everyone right away.</p>
+        <div class="setrows">
+          <label class="setrow"><span class="setlbl">Votes per person</span><input type="number" min="1" max="20" data-setting="votesPerPerson" value="${e.settings.votesPerPerson}"></label>
+          <label class="setrow"><span class="setlbl">Discussion timer (min)</span><input type="number" min="1" max="60" data-setting="timerMinutes" value="${e.settings.timerMinutes}"></label>
+          <label class="setrow"><span class="setlbl">Allow voting for own cards</span><input type="checkbox" data-setting="allowSelfVote" ${e.settings.allowSelfVote?"checked":""}></label>
+        </div>
+      </div>`:""}
       ${Ve(e,t,"Start retro \u2014 weather report")}
     </section>`}function Ho(e,t,n){let o=e.weather[t.selfId],r=n.weatherEmoji||o?.emoji;return`
     <section class="panel">

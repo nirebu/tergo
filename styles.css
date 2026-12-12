@@ -283,11 +283,18 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
 .flow b { color: var(--text); }
 
 /* --- lobby ------------------------------------------------------------------ */
-.settings { margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 16px; background: var(--panel2); }
-.settings summary { cursor: pointer; color: var(--dim); font-weight: 600; font-size: 13.5px; }
-.settings label { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 14px; }
-.settings input[type="number"] { width: 76px; }
-.settings .chk input { width: auto; }
+/* lobby: retro settings as a standalone card (same shell as .namebox);
+   each row is a neat label-left / control-right grid line */
+.settings { margin: 16px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 13px 15px; background: var(--panel2); }
+.setrows { margin-top: 2px; }
+.setrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 10px 0; font-size: 14px; cursor: pointer;
+}
+.setrow + .setrow { border-top: 1px solid var(--line); }
+.setrow:hover .setlbl { color: var(--accent-strong); }
+.settings input[type="number"] { width: 84px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
+.settings input[type="checkbox"] { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
 .hostbar {
   position: sticky; bottom: 16px; margin-top: 20px;
   display: flex; gap: 10px; justify-content: flex-end;
