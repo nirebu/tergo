@@ -14,7 +14,6 @@ applyTheme(ui.theme) // keep <html data-theme> in sync with the saved choice
 
 const NAME_KEY = 'tergo:name'
 ui.drafts.name = localStorage.getItem(NAME_KEY) || ''
-ui.drafts.joinName = ui.drafts.name
 
 const persistKey = room => 'tergo:state:' + room
 

@@ -128,16 +128,29 @@ function renderLanding(root, ui) {
     <header class="topbar">${themeSwitch(ui)}</header>
     <main class="landing">
       <h1>tergo</h1>
+      <p class="sub">Calm, staged team retrospectives — no server, no accounts.<br>
+      One person opens a room, everyone else joins with the code; it all syncs peer-to-peer.</p>
+      <p class="flowline dim">weather report → assess → group → vote → discuss</p>
       <div class="panel joinpanel">
+        <div class="nameband">
+          <label class="fldlbl" for="nameInput">Your display name</label>
+          <input id="nameInput" data-draft="name" maxlength="40" placeholder="e.g. Alice" value="${esc(ui.drafts.name || '')}" required>
+          <p class="hint dim">How teammates see you — not a room name.</p>
+        </div>
         <form data-form="createRoom" class="half">
-          <h2>Start a new retro</h2>
-          <input id="nameInput" data-draft="name" maxlength="40" placeholder="your display name" value="${esc(ui.drafts.name || '')}" required>
+          <div class="body">
+            <h2>Start a new retro</h2>
+            <p class="hint dim">You’ll host the room and get an 8-character code to share.</p>
+          </div>
           <button class="primary">Create room →</button>
         </form>
         <form data-form="joinCode" class="half">
-          <h2>Join with a code</h2>
-          <input data-draft="joinName" maxlength="40" placeholder="your display name" value="${esc(ui.drafts.joinName || '')}" required>
-          <input data-draft="joinCode" placeholder="ROOM CODE" maxlength="8" style="text-transform:uppercase" required>
+          <div class="body">
+            <h2>Join with a code</h2>
+            <label class="fldlbl" for="joinCodeInput">Room code</label>
+            <input id="joinCodeInput" data-draft="joinCode" placeholder="8 characters" maxlength="8" style="text-transform:uppercase" required>
+            <p class="hint dim">The code the host shared — or just open their invite link.</p>
+          </div>
           <button class="primary">Join →</button>
         </form>
       </div>
@@ -480,8 +493,19 @@ export function bindUI(root, session, ui, hooks) {
     const type = form.dataset.form
     const val = key => ui.drafts[key] ?? d[key] ?? ''
     switch (type) {
-      case 'createRoom': hooks.createRoom(val('name')); break
-      case 'joinCode': hooks.joinRoom((val('joinCode') || '').trim().toUpperCase(), val('joinName')); break
+      case 'createRoom': {
+        // the name field lives outside both forms, so guard emptiness here
+        const name = val('name').trim()
+        if (!name) { root.querySelector('#nameInput')?.focus(); return }
+        hooks.createRoom(name)
+        break
+      }
+      case 'joinCode': {
+        const name = val('name').trim()
+        if (!name) { root.querySelector('#nameInput')?.focus(); return }
+        hooks.joinRoom((val('joinCode') || '').trim().toUpperCase(), name)
+        break
+      }
       case 'setName': session.submit({ type: 'setName', name: val('name') }); ui.drafts.name = ''; break
       case 'addCard': {
         const text = val('col:' + form.dataset.column)

@@ -29,10 +29,21 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
   even the small dots/pips are squares. The 3px top rules (landing card,
   mezzanine, sidebar, assess columns) are perfectly straight lines. Never
   introduce `border-radius` > 0 or rounded "eyebrow" labels.
-- **Landing page**: ONE card divided in two halves — create (left) | join
-  (right) — split by a straight vertical divider. Both CTAs are full-width and
-  anchored at the bottom of their half at the same level (flex column with
-  `margin-top: auto`), so the two buttons always align.
+- **Landing page**: ONE card. A full-width name band on top (`#nameInput`,
+  `data-draft="name"`, labeled "Your display name") spans the card, then the
+  card divides in two halves — create (left) | join (right) — split by a
+  straight vertical divider; the band is separated from the halves by a
+  straight horizontal rule. Both CTAs are full-width and anchored at the bottom
+  of their half at the same level (flex column with `margin-top: auto`), so the
+  two buttons always align; each half's content block (`.body`) is vertically
+  centered in the space above its CTA so the halves stay visually balanced.
+  The landing content is vertically centered in the viewport (flex column on
+  `body:has(.landing)`). There is exactly ONE name field — it lives
+  outside both forms, so the submit handler guards emptiness in JS and focuses
+  `#nameInput`. The landing keeps a short sub-pitch + one-line stage flow under
+  the wordmark, and every input has an uppercase `fldlbl` label ("Your display
+  name" / "Room code") — do not strip this copy again; it is what makes the
+  inputs legible.
 - **Room codes are 8 characters** (alphabet excludes ambiguous chars).
   Keep these in sync: `roomCode()` in `src/net.js`, the `slice(0, …)` in
   `boot()` in `src/main.js`, the join input `maxlength` in `src/ui.js`, and the
@@ -50,7 +61,8 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
 - **Name field semantics**: "set name" always sets *your own display name*
   (shown next to your cards/votes/weather and in the People list) — never the
   room's name; rooms are identified by their code, shown in the room chip and
-  the stage heading. The lobby field label says "Your display name".
+  the stage heading. The lobby and landing name fields are labeled "Your
+  display name"; the landing join field for the code is labeled "Room code".
 - **Rendering model**: full re-render on every state change. Ephemeral UI
   state (drafts, editing, preview) lives in the `ui` object keyed by
   `data-draft` so re-renders don't wipe it. `renderApp` must preserve
@@ -72,9 +84,12 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
     (`data-act="next"`), and non-hosts see a waiting line.
   - After reveal, show an "overall" aggregate (mode pick / vote totals + top
     card) next to the revealed list.
-- **Stable test hooks** — do not rename: `form[data-form="createRoom"]` with
-  its input + button (e2e types/clicks them), `.summary` on the done view,
-  `window.__tergo` debug handle, `data-act`/`data-form` attributes.
+- **Stable test hooks** — do not rename: the landing's shared name field
+  `#nameInput` (`data-draft="name"`; e2e types it) plus
+  `form[data-form="createRoom"]` with its button (e2e clicks it),
+  `form[data-form="joinCode"]` with its `data-draft="joinCode"` input + button,
+  `.summary` on the done view, `window.__tergo` debug handle, and
+  `data-act`/`data-form` attributes.
 - **Accessibility**: `:focus-visible` rings, `aria-label`s on icon-only
   buttons, `--dim` text must keep ≥4.5:1 contrast, respect
   `prefers-reduced-motion`, and anything with `role="button"` must be

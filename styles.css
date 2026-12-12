@@ -228,7 +228,14 @@ button.ghost { background: none; border-color: transparent; color: var(--dim); }
 button.ghost:hover { color: var(--text); background: var(--panel2); border-color: transparent; }
 
 /* --- landing --------------------------------------------------------------- */
-.landing { text-align: center; padding-top: 38px; }
+/* when the landing (or mezzanine) is showing, fill the viewport and center the
+   content vertically — body/#app become flex columns only in that case */
+body:has(.landing) { display: flex; flex-direction: column; }
+body:has(.landing) #app { flex: 1; display: flex; flex-direction: column; }
+.landing {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 24px 0 12px;
+}
 .landing h1 {
   font-size: clamp(52px, 9vw, 84px); margin: 0 0 14px; letter-spacing: -2px; line-height: 1;
   background: linear-gradient(120deg, var(--text) 55%, var(--accent-strong));
@@ -240,6 +247,8 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
 /* the wordmark's glyphs come from the clipped background, not from color — a
    selection needs its own text color or the transparent fill hides the word */
 .landing h1::selection { background: var(--accent-strong); color: var(--accent-ink); }
+.landing .sub { color: var(--dim); max-width: 580px; margin: 0 auto; font-size: 16px; line-height: 1.55; }
+.landing .flowline { margin: 12px auto 0; font-size: 13px; letter-spacing: 0.4px; }
 /* landing: ONE sharp-cornered card divided in two halves by a straight
    vertical line; the top rule is a perfectly straight 3px border line (no
    curved corners/eyebrows). CTAs are full-width, square, and anchored at the
@@ -249,15 +258,26 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
   margin: 34px auto 0; padding: 0; overflow: hidden; text-align: left;
   border-radius: 0; border-top: 3px solid var(--accent);
 }
+/* single shared name field spanning both halves, separated by a straight rule */
+.joinpanel .nameband {
+  grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px;
+  padding: 20px 24px 18px; border-bottom: 1px solid var(--line);
+}
+.joinpanel .nameband .fldlbl { margin-bottom: 0; }
 .joinpanel .half {
   display: flex; flex-direction: column; gap: 11px; padding: 24px;
   transition: background 0.2s;
 }
 .joinpanel .half:hover { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
 .joinpanel .half + .half { border-left: 1px solid var(--line); }
+/* each half's content block centers in the space above the bottom-anchored CTA,
+   so a sparse half (create) and a full one (join) carry equal visual weight */
+.joinpanel .half .body { margin: auto 0; display: flex; flex-direction: column; gap: 11px; }
 .joinpanel .half h2 { margin: 0; font-size: 19px; }
 .joinpanel .half input, .joinpanel .half button { border-radius: 0; }
 .joinpanel .half button { margin-top: auto; width: 100%; }
+.joinpanel .half .fldlbl { margin-bottom: -4px; }
+.joinpanel .hint { margin: 0; font-size: 13px; line-height: 1.45; }
 @media (max-width: 640px) {
   .joinpanel { grid-template-columns: 1fr; }
   .joinpanel .half + .half { border-left: none; border-top: 1px solid var(--line); }
