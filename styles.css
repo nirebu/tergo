@@ -300,11 +300,17 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
 }
 
 /* --- weather ---------------------------------------------------------------- */
-.weatherpick { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 8px; }
+/* emoji row + gauge share one shrink-to-fit, centered wrapper so the gauge is
+   exactly as wide as the emoji container above it */
+.weathertip { margin: 6px 0 0; font-size: 13px; }
+.weather-overall { margin: 2px 0 0; font-size: 15px; }
+.weather-overall .w { font-size: 20px; }
+.weatherctl { width: fit-content; max-width: 100%; margin: 16px auto 0; }
+.weatherpick { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 0 0 8px; }
 /* thermometer-style scale under the weather buttons: green → red, with a
    subtle vertical tick at each fifth (one tick boundary per emoji option) */
 .weather-scale {
-  height: 7px; margin: 0 2px 16px;
+  height: 7px; margin: 0 0 16px;
   background:
     repeating-linear-gradient(90deg,
       transparent 0, transparent calc(20% - 1px),
@@ -397,6 +403,7 @@ button.ghost:hover { color: var(--text); background: var(--panel2); border-color
 }
 .votebar b { font-size: 19px; font-variant-numeric: tabular-nums; }
 .votebar .pips i { width: 11px; height: 11px; }
+.vote-overall { margin: 8px 0 0; font-size: 15px; }
 .hosttools { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 12px 16px; margin: 0 0 14px; }
 .hosttools label { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
 .hosttools input[type="number"] { width: 70px; }

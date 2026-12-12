@@ -55,6 +55,23 @@ server. `index.html` runs standalone; `bundle.js` is built from `src/`.
   state (drafts, editing, preview) lives in the `ui` object keyed by
   `data-draft` so re-renders don't wipe it. `renderApp` must preserve
   focus/caret/scroll across the re-render.
+- **Reveal → lock → advance for private-input stages** (weather picks, votes,
+  hidden cards — any per-participant input that must not leak early):
+  - The input saves immediately on click; no separate "submit/check in" step.
+  - A visibility helper in `src/state.js` (e.g. `weatherVisible`,
+    `votesVisible`) hides the input on EVERY surface — stage view, sidebar
+    chips, mezzanine preview, summary/export — until the host reveals it.
+  - The reveal is a host-only, stage-gated action that sets a flag in state
+    (`weatherRevealed`, `votesOpen`, `hidden` on cards); it syncs like any
+    other action.
+  - The reveal LOCKS the input: the reducer rejects further changes to it,
+    even for the host, even if the host jumps back to the stage. Once
+    revealed, the flag never resets.
+  - Until revealed, the stage's primary host button IS the reveal; once
+    revealed ("settled"), that button only advances to the next stage
+    (`data-act="next"`), and non-hosts see a waiting line.
+  - After reveal, show an "overall" aggregate (mode pick / vote totals + top
+    card) next to the revealed list.
 - **Stable test hooks** — do not rename: `form[data-form="createRoom"]` with
   its input + button (e2e types/clicks them), `.summary` on the done view,
   `window.__tergo` debug handle, `data-act`/`data-form` attributes.

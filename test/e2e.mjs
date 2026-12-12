@@ -98,6 +98,14 @@ try {
   await B.evaluate(() => window.__tergo.session.submit({ type: 'setWeather', emoji: '🌧️', word: 'rainy' }))
   await waitFor(A, () => Object.keys(window.__tergo.session.state.weather).length === 2, 10000, 'weather synced')
 
+  // host reveals the weather: syncs to B and locks everyone's picks
+  await A.evaluate(() => window.__tergo.session.submit({ type: 'revealWeather' }))
+  await waitFor(B, () => window.__tergo.session.state.weatherRevealed === true, 10000, 'reveal synced to B')
+  await B.evaluate(() => window.__tergo.session.submit({ type: 'setWeather', emoji: '☀️' }))
+  await sleep(500)
+  const bWeather = await B.evaluate(() => window.__tergo.session.state.weather[window.__tergo.session.selfId]?.emoji)
+  assert(bWeather === '🌧️', `picks locked after reveal (B's weather is ${bWeather})`)
+
   // -> assess
   await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'assess' }))
   await waitFor(B, () => window.__tergo.session.state.stage === 'assess', 10000, 'stage=assess')
@@ -133,14 +141,23 @@ try {
     return Object.values(st.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0) === 3
   }, 20000, 'all three votes counted')
   assert(votesOk, 'votes synced across peers (3 total incl. stacked vote, no duplicates)')
-  // votes hidden from B's view until everyone voted — both have now voted, so visible
+  // votes stay private until the host reveals them — even though both voted
   const vis = await B.evaluate(() => {
     const st = window.__tergo.session.state
     const peers = Object.keys(st.peers)
     const all = peers.every(pid => Object.values(st.votes[pid] || {}).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0) > 0)
-    return { all, stage: st.stage }
+    return { all, open: st.votesOpen, stage: st.stage }
   })
   assert(vis.all, 'both participants have voted (allVoted)')
+  assert(vis.open === false, 'votes stay private until the host reveals (votesOpen still false)')
+
+  // host reveals the votes: syncs to B and locks everyone's votes
+  await A.evaluate(() => window.__tergo.session.submit({ type: 'endVote' }))
+  await waitFor(B, () => window.__tergo.session.state.votesOpen === true, 10000, 'vote reveal synced to B')
+  await B.evaluate(id => window.__tergo.session.submit({ type: 'castVote', cardId: id, delta: 1 }), bobCard)
+  await sleep(500)
+  const totalAfterLock = await B.evaluate(() => Object.values(window.__tergo.session.state.votes).reduce((n, v) => n + Object.values(v).reduce((a, b) => a + (typeof b === 'number' ? b : 1), 0), 0))
+  assert(totalAfterLock === 3, `votes locked after reveal (still ${totalAfterLock} total)`)
 
   // -> discuss: top card highlighted
   await A.evaluate(() => window.__tergo.session.submit({ type: 'setStage', stage: 'discuss' }))

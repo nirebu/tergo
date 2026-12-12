@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createState, applyAction, visibleCards, votesRemaining, voteCount, totalCast,
-  votesVisible, allVoted, migrateState,
+  votesVisible, allVoted, migrateState, weatherVisible,
   sortedByVotes, nextHostId, clusterCards, similarity, STAGES,
 } from '../src/state.js'
 
@@ -129,7 +129,7 @@ test('voting: several votes can be stacked on the same card', () => {
   assert.equal(voteCount(st, other.id), 1)
 })
 
-test('vote visibility: hidden until everyone voted, host reveal, or stage passes vote', () => {
+test('vote visibility: private until the host reveals; reveal locks voting; visible past the vote stage', () => {
   const st = mk()
   toAssess(st)
   applyAction(st, { type: 'addCard', column: 'well', text: 'a' }, ctx(H))
@@ -137,33 +137,25 @@ test('vote visibility: hidden until everyone voted, host reveal, or stage passes
   applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
   applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
   assert.equal(votesVisible(st), false, 'hidden at start of vote')
-  assert.equal(allVoted(st), false)
   // H votes on P's card (self-vote is blocked by default)
-  assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: 1 }, ctx(H)))
-  assert.equal(votesVisible(st), false, 'still hidden — P has not voted')
-  // non-host cannot force the reveal
-  assert.equal(applyAction(st, { type: 'endVote' }, ctx(P)), false)
-  assert.equal(votesVisible(st), false)
-  // host forces the vote to end
-  assert.ok(applyAction(st, { type: 'endVote' }, ctx(H, true)))
-  assert.equal(votesVisible(st), true, 'host reveal makes votes visible')
-  // endVote only works in the vote stage
-  applyAction(st, { type: 'setStage', stage: 'discuss' }, ctx(H, true))
-  assert.equal(applyAction(st, { type: 'endVote' }, ctx(H, true)), false)
-  assert.equal(votesVisible(st), true, 'visible in discuss stage')
-})
-
-test('vote visibility: allVoted reveals without host action', () => {
-  const st = mk()
-  toAssess(st)
-  applyAction(st, { type: 'addCard', column: 'well', text: 'a' }, ctx(H))
-  applyAction(st, { type: 'addCard', column: 'well', text: 'b' }, ctx(P))
-  applyAction(st, { type: 'setStage', stage: 'group' }, ctx(H, true))
-  applyAction(st, { type: 'setStage', stage: 'vote' }, ctx(H, true))
   assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: 1 }, ctx(H)))
   assert.ok(applyAction(st, { type: 'castVote', cardId: st.cards[0].id, delta: 1 }, ctx(P)))
   assert.equal(allVoted(st), true)
-  assert.equal(votesVisible(st), true, 'everyone voted -> votes visible')
+  assert.equal(votesVisible(st), false, 'everyone voted, still private — only the host reveals')
+  // non-host cannot reveal
+  assert.equal(applyAction(st, { type: 'endVote' }, ctx(P)), false)
+  assert.equal(votesVisible(st), false)
+  // host reveals
+  assert.ok(applyAction(st, { type: 'endVote' }, ctx(H, true)))
+  assert.equal(votesVisible(st), true, 'host reveal makes votes visible')
+  // the reveal locks voting — peers and host alike
+  assert.equal(applyAction(st, { type: 'castVote', cardId: st.cards[0].id, delta: 1 }, ctx(H, true)), false, 'host locked after reveal')
+  assert.equal(applyAction(st, { type: 'castVote', cardId: st.cards[1].id, delta: -1 }, ctx(P)), false, 'peer locked after reveal')
+  assert.equal(voteCount(st, st.cards[0].id), 1, 'vote counts unchanged by rejected casts')
+  // endVote only works in the vote stage; past it, votes are public anyway
+  applyAction(st, { type: 'setStage', stage: 'discuss' }, ctx(H, true))
+  assert.equal(applyAction(st, { type: 'endVote' }, ctx(H, true)), false)
+  assert.equal(votesVisible(st), true, 'visible in discuss stage')
 })
 
 test('host can move the retro back to earlier stages for consultation', () => {
@@ -184,17 +176,18 @@ test('host can move the retro back to earlier stages for consultation', () => {
   assert.equal(applyAction(st, { type: 'setStage', stage: 'lobby' }, ctx(P)), false)
 })
 
-test('migrateState upgrades v1 boolean votes to counts and adds hostKey', () => {
+test('migrateState upgrades v1 boolean votes to counts and adds hostKey/weatherRevealed', () => {
   const old = { v: 1, votes: { a: { c1: true, c2: true }, b: { c1: true } }, votesOpen: undefined }
   const s = migrateState(old)
-  assert.equal(s.v, 3)
+  assert.equal(s.v, 4)
   assert.equal(s.votesOpen, false)
   assert.equal(s.hostKey, null)
+  assert.equal(s.weatherRevealed, false)
   assert.equal(s.votes.a.c1, 1)
   assert.equal(voteCount(s, 'c1'), 2)
   // idempotent on current state
   const s2 = migrateState(s)
-  assert.equal(s2.v, 3)
+  assert.equal(s2.v, 4)
   assert.equal(s2.votes.a.c1, 1)
 })
 
@@ -240,4 +233,31 @@ test('autoGroup action replaces groups and assigns cards (host only)', () => {
 
 test('stages list order', () => {
   assert.deepEqual(STAGES, ['lobby', 'weather', 'assess', 'group', 'vote', 'discuss', 'done'])
+})
+
+test('weather: picks save immediately, reveal is host-only + weather-stage-only, reveal locks picks', () => {
+  const st = mk()
+  applyAction(st, { type: 'addPeer', peerId: P, name: 'Pat' }, ctx(H, true))
+  // reveal not possible outside the weather stage
+  assert.equal(applyAction(st, { type: 'revealWeather' }, ctx(H, true)), false, 'no reveal in lobby')
+  assert.ok(applyAction(st, { type: 'setStage', stage: 'weather' }, ctx(H, true)))
+  // non-host cannot reveal
+  assert.equal(applyAction(st, { type: 'revealWeather' }, ctx(P)), false, 'peer cannot reveal')
+  // picks save and can be changed before the reveal
+  assert.ok(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)))
+  assert.ok(applyAction(st, { type: 'setWeather', emoji: '🌧️', word: 'meh' }, ctx(P)))
+  assert.equal(st.weather[P].emoji, '🌧️')
+  assert.equal(weatherVisible(st), false, 'hidden during weather stage before reveal')
+  // host reveals
+  assert.ok(applyAction(st, { type: 'revealWeather' }, ctx(H, true)))
+  assert.equal(st.weatherRevealed, true)
+  assert.equal(weatherVisible(st), true)
+  // locked after reveal — even for the host
+  assert.equal(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)), false, 'locked after reveal')
+  assert.equal(applyAction(st, { type: 'setWeather', emoji: '⛈️' }, ctx(H, true)), false, 'host locked too')
+  assert.equal(st.weather[P].emoji, '🌧️')
+  // still rejected in later stages
+  assert.ok(applyAction(st, { type: 'setStage', stage: 'assess' }, ctx(H, true)))
+  assert.equal(applyAction(st, { type: 'setWeather', emoji: '☀️' }, ctx(P)), false, 'no picks in assess')
+  assert.equal(weatherVisible(st), true, 'visible once past the weather stage')
 })

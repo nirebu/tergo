@@ -6,7 +6,7 @@ import { renderApp, bindUI, readTheme, applyTheme } from './ui.js'
 import { toMarkdown } from './export.js'
 
 const root = document.getElementById('app')
-const ui = { room: null, drafts: {}, weatherEmoji: null, editingCard: null, editingGroup: null, preview: null, theme: readTheme() }
+const ui = { room: null, drafts: {}, editingCard: null, editingGroup: null, preview: null, theme: readTheme() }
 let session = null
 let net = null
 

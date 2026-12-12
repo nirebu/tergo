@@ -104,9 +104,21 @@ try {
   // lobby -> weather
   await sub(page, { type: 'setStage', stage: 'weather' })
   assert(await waitFor(page, () => window.__tergo.session.state.stage === 'weather', 5000, 'weather'), 'stage=weather')
+  // picking an emoji saves immediately — no check-in click
   await page.click('.wbtn[data-emoji="☀️"]')
-  await page.click('form[data-form="weather"] button')
-  assert(await waitFor(page, () => document.querySelector('.weatherlist .w')?.textContent.includes('☀️'), 5000, 'weather shows'), 'weather check-in renders in list')
+  assert(await waitFor(page, () => window.__tergo.session.state.weather[window.__tergo.session.selfId]?.emoji === '☀️', 5000, 'pick saved'), 'picking an emoji saves the weather right away')
+  // ...but the report stays hidden until the host reveals it
+  assert(await page.$('.weatherlist .w') === null, 'weather list hidden before reveal')
+  assert(await page.$('button[data-act="revealWeather"]') !== null, 'host gets a reveal button before settling')
+  await page.click('button[data-act="revealWeather"]')
+  assert(await waitFor(page, () => window.__tergo.session.state.weatherRevealed === true, 5000, 'revealed'), 'host reveals the weather')
+  assert(await waitFor(page, () => document.querySelector('.weatherlist .w')?.textContent.includes('☀️'), 5000, 'weather shows'), 'weather renders in list after reveal')
+  assert((await page.$eval('.wbtn[data-emoji="☀️"]', el => el.disabled)), 'picks locked after reveal')
+  // once settled, the host button only advances to the next stage
+  const nextLabel = (await page.$eval('button[data-act="next"]', el => el.textContent)).trim()
+  assert(nextLabel.includes('Start assessing'), `after reveal the button only goes next (got "${nextLabel}")`)
+  await page.click('button[data-act="next"]')
+  assert(await waitFor(page, () => window.__tergo.session.state.stage === 'assess', 5000, 'next'), 'next advances to assess')
 
   // focus preservation: type into assess textarea, force re-render, focus must survive
   await sub(page, { type: 'setStage', stage: 'assess' })
@@ -158,9 +170,17 @@ try {
   assert((await page.$eval('#votesLeft', el => el.textContent)).trim() === '4', 'budget restored after withdraw')
   await page.screenshot({ path: `${SHOTS}/5-vote.png` })
 
-  // discuss
-  await sub(page, { type: 'setStage', stage: 'discuss' })
-  await waitFor(page, () => window.__tergo.session.state.stage === 'discuss', 5000, 'discuss')
+  // votes stay private until the host reveals them; the reveal locks voting
+  assert(await page.$('.card .votes') === null, 'vote counts hidden before reveal (even with everyone voted)')
+  assert(await page.$('button[data-act="endVote"]') !== null, 'host gets a reveal button before settling')
+  await page.click('button[data-act="endVote"]')
+  assert(await waitFor(page, () => window.__tergo.session.state.votesOpen === true, 5000, 'votesOpen'), 'host reveals the votes')
+  assert(await waitFor(page, () => document.querySelector('.card .votes') !== null, 5000, 'counts visible'), 'vote counts render after reveal')
+  assert((await page.$eval(plusSel, b => b.disabled)), 'vote buttons locked after reveal')
+  const voteNext = (await page.$eval('button[data-act="next"]', el => el.textContent)).trim()
+  assert(voteNext.includes('See results'), `after reveal the button only goes next (got "${voteNext}")`)
+  await page.click('button[data-act="next"]')
+  assert(await waitFor(page, () => window.__tergo.session.state.stage === 'discuss', 5000, 'next'), 'next advances to discuss')
   await page.click('.cards .card[data-act="discuss"]')
   assert(await waitFor(page, () => document.querySelector('#highlight') !== null && document.querySelector('#timerBar') !== null, 5000, 'highlight'), 'discuss highlight + timer bar render')
   await sleep(1200)

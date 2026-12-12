@@ -35,10 +35,10 @@ npm run serve        # http://localhost:8000
 
 | Stage | What happens |
 | :--- | :--- |
-| **01 · Weather** | Check in with an emoji and a word. |
+| **01 · Weather** | Pick an emoji — it saves right away. The host reveals the overall weather, which locks everyone’s picks. |
 | **02 · Assess** | Write independently. The board keeps everyone else’s cards out of sight until the reveal. |
 | **03 · Group** | Reveal the board. Drag related cards together or let Tergo group similar ideas. |
-| **04 · Vote** | Spread votes around or stack them on one idea. Totals stay hidden until everyone votes or the host reveals them. |
+| **04 · Vote** | Spread votes around or stack them on one idea. Totals stay hidden until the host reveals them, which locks the votes. |
 | **05 · Discuss** | Start with the top vote. Put a card in focus, set a timer, and capture notes and actions. |
 | **06 · Summary** | Take the results with you as Markdown or JSON. |
 

@@ -2,7 +2,7 @@
 // ephemeral UI state (drafts, editing) lives in `ui` so re-renders don't wipe it.
 import {
   COLUMNS, STAGES, STAGE_LABELS, WEATHERS, voteCount, votesRemaining, totalCast,
-  votesVisible, visibleCards, sortedByVotes,
+  votesVisible, visibleCards, sortedByVotes, weatherVisible,
 } from './state.js'
 import { toMarkdown, toJson } from './export.js'
 
@@ -93,7 +93,8 @@ function renderRoom(root, session, ui) {
 function peopleList(st, session) {
   return `<ul class="people">${Object.values(st.peers).map(p => {
     const w = st.weather[p.id]
-    return `<li style="--c:${p.color}"><i></i><span class="pname">${esc(p.name)}</span>${p.id === st.hostId ? '<span class="hosttag">host</span>' : ''}${w ? `<span class="w">${w.emoji}</span>` : ''}</li>`
+    const wTag = w ? `<span class="w">${weatherVisible(st) ? w.emoji : '✓'}</span>` : ''
+    return `<li style="--c:${p.color}"><i></i><span class="pname">${esc(p.name)}</span>${p.id === st.hostId ? '<span class="hosttag">host</span>' : ''}${wTag}</li>`
   }).join('')}</ul>`
 }
 
@@ -166,7 +167,7 @@ function renderPreview(root, session, ui) {
           ${others.length ? `
             <div class="peers">${others.map(x => {
               const w = st.weather[x.id]
-              return `<span class="chip" style="--c:${x.color}"><i></i>${esc(x.name)}${x.id === st.hostId ? ' <span class="hosttag">host</span>' : ''}${w ? ' ' + w.emoji : ''}</span>`
+              return `<span class="chip" style="--c:${x.color}"><i></i>${esc(x.name)}${x.id === st.hostId ? ' <span class="hosttag">host</span>' : ''}${w ? ' ' + (weatherVisible(st) ? w.emoji : '✓') : ''}</span>`
             }).join('')}</div>` : ''}
         ` : '<p class="dim pad-sm">Looking up room…</p>'}
         <div class="preview-actions">
@@ -225,20 +226,43 @@ function lobbyView(st, session, ui) {
 
 function weatherView(st, session, ui) {
   const mine = st.weather[session.selfId]
-  const picked = ui.weatherEmoji || mine?.emoji
+  const revealed = st.weatherRevealed === true
+  const shown = weatherVisible(st)
+  // most common pick — the "overall" weather, shown once revealed
+  const counts = {}
+  for (const w of Object.values(st.weather)) counts[w.emoji] = (counts[w.emoji] || 0) + 1
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]
   return `
     <section class="panel">
       <h2>Weather report</h2>
-      <div class="weatherpick">${WEATHERS.map(w =>
-        `<button class="wbtn ${picked === w ? 'sel' : ''}" data-act="pickWeather" data-emoji="${w}">${w}</button>`).join('')}</div>
-      <div class="weather-scale" aria-hidden="true"></div>
-      <form data-form="weather"><button class="primary" ${picked ? '' : 'disabled'}>Check in</button></form>
+      <p class="dim weathertip">${revealed
+        ? 'Weather revealed — picks are locked.'
+        : 'Pick your weather — it saves right away and stays changeable until the host reveals.'}</p>
+      <div class="weatherctl">
+        <div class="weatherpick">${WEATHERS.map(w =>
+          `<button class="wbtn ${mine?.emoji === w ? 'sel' : ''}" data-act="pickWeather" data-emoji="${w}" ${revealed ? 'disabled' : ''} aria-pressed="${mine?.emoji === w}">${w}</button>`).join('')}</div>
+        <div class="weather-scale" aria-hidden="true"></div>
+      </div>
+      ${revealed && top ? `<p class="weather-overall">Overall: <span class="w">${top[0]}</span> <span class="dim">(${top[1]} of ${Object.keys(st.peers).length})</span></p>` : ''}
       <ul class="weatherlist">${Object.values(st.peers).map(p => {
         const w = st.weather[p.id]
-        return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `${w.word ? `<span class="dim">${esc(w.word)}</span>` : ''}<span class="w">${w.emoji}</span>` : ''}</li>`
+        const chip = `<span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span>`
+        if (!shown) return `<li>${chip} ${w ? '<span class="dim">checked in ✓</span>' : '<span class="dim">…</span>'}</li>`
+        return `<li>${chip} ${w ? `${w.word ? `<span class="dim">${esc(w.word)}</span> ` : ''}<span class="w">${w.emoji}</span>` : '<span class="dim">—</span>'}</li>`
       }).join('')}</ul>
-      ${hostBar(st, session, 'Reveal & start assessing')}
+      ${weatherHostBar(st, session)}
     </section>`
+}
+
+// Host flow: reveal the overall weather first; once revealed the button only
+// advances to the next stage.
+function weatherHostBar(st, session) {
+  const i = STAGES.indexOf(st.stage)
+  const back = i > 0 ? `<button data-act="back" title="Back to ${esc(STAGE_LABELS[STAGES[i - 1]])}">← ${esc(STAGE_LABELS[STAGES[i - 1]])}</button>` : ''
+  if (!isHost(session)) return `<p class="dim">${st.weatherRevealed ? 'Waiting for the host to start assessing…' : 'Waiting for the host to reveal the weather…'}</p>`
+  return st.weatherRevealed
+    ? `<div class="hostbar row">${back}<button class="primary" data-act="next">Start assessing →</button></div>`
+    : `<div class="hostbar row">${back}<button class="primary" data-act="revealWeather">Reveal weather →</button></div>`
 }
 
 function cardEl(st, session, ui, c, opts = {}) {
@@ -263,7 +287,7 @@ function cardEl(st, session, ui, c, opts = {}) {
     <div class="meta">
       <span class="author" style="--c:${st.peers[c.authorId]?.color || '#888'}">${esc(peerName(st, c.authorId))}</span>
       ${open && votes ? `<span class="votes">${votes} vote${votes > 1 ? 's' : ''}${voters.length ? ' · ' + voters.map(v => esc(v.name)).join(', ') : ''}</span>` : ''}
-      ${opts.votable ? `<span class="votestep" title="Your votes on this card"><button class="sm" data-act="unvote" data-id="${c.id}" ${myN > 0 ? '' : 'disabled'} aria-label="Remove one vote from this card">−</button><b>${myN}</b><button class="sm" data-act="vote" data-id="${c.id}" ${votesRemaining(st, session.selfId) > 0 ? '' : 'disabled'} aria-label="Add one vote to this card">+</button></span>` : ''}
+      ${opts.votable ? `<span class="votestep" title="Your votes on this card"><button class="sm" data-act="unvote" data-id="${c.id}" ${myN > 0 && !st.votesOpen ? '' : 'disabled'} aria-label="Remove one vote from this card">−</button><b>${myN}</b><button class="sm" data-act="vote" data-id="${c.id}" ${st.votesOpen || votesRemaining(st, session.selfId) <= 0 ? 'disabled' : ''} aria-label="Add one vote to this card">+</button></span>` : ''}
       ${opts.editable ? `<span class="tools"><button class="sm" data-act="editCard" data-id="${c.id}">edit</button><button class="sm" data-act="deleteCard" data-id="${c.id}">delete</button></span>` : ''}
     </div>
   </div>`
@@ -328,6 +352,9 @@ function voteView(st, session, ui) {
   const groups = [...st.groups]
   const loose = st.cards.filter(c => !c.groupId)
   const groupCard = g => st.cards.filter(c => c.groupId === g.id)
+  const totalVotes = peerList.reduce((n, p) => n + totalCast(st, p.id), 0)
+  const topCard = sortedByVotes(st).find(c => voteCount(st, c.id) > 0)
+  const topN = topCard ? voteCount(st, topCard.id) : 0
   return `
     <section>
       <div class="votebar">
@@ -337,21 +364,32 @@ function voteView(st, session, ui) {
         ${st.settings.allowSelfVote ? '' : '<span class="dim">No voting for your own cards.</span>'}
       </div>
       <p class="dim">${open
-        ? 'Votes are now visible to everyone.'
-        : `Votes stay hidden until everyone has voted (${votedNames.length}/${peerList.length} voted${votedNames.length ? ': ' + esc(votedNames.join(', ')) : ''}).`}</p>
+        ? 'Votes revealed — voting is locked.'
+        : `Votes stay hidden until the host reveals them (${votedNames.length}/${peerList.length} voted${votedNames.length ? ': ' + esc(votedNames.join(', ')) : ''}).`}</p>
+      ${open && topCard ? `<p class="vote-overall">Overall: <b>${topN}</b> vote${topN > 1 ? 's' : ''} on “${esc(snip(topCard.text, 60))}” <span class="dim">· ${totalVotes} cast</span></p>` : ''}
       ${isHost(session) ? `
       <div class="panel hosttools">
         <label>Votes per person
           <input type="number" min="1" max="20" data-setting="votesPerPerson" value="${st.settings.votesPerPerson}">
         </label>
-        ${open ? '' : '<button data-act="endVote" title="Reveal everyone\'s votes now">Reveal votes now</button>'}
       </div>` : ''}
       ${groups.map(g => `
         <h3 class="gtitle">${esc(g.title)}</h3>
         <div class="cards">${groupCard(g).map(c => cardEl(st, session, ui, c, { votable: true })).join('')}</div>`).join('')}
       ${loose.length ? `<h3 class="gtitle">Ungrouped</h3><div class="cards">${loose.map(c => cardEl(st, session, ui, c, { votable: true })).join('')}</div>` : ''}
-      ${hostBar(st, session, 'See results & discuss')}
+      ${voteHostBar(st, session)}
     </section>`
+}
+
+// Host flow: reveal the overall votes first; once revealed the button only
+// advances to the next stage.
+function voteHostBar(st, session) {
+  const i = STAGES.indexOf(st.stage)
+  const back = i > 0 ? `<button data-act="back" title="Back to ${esc(STAGE_LABELS[STAGES[i - 1]])}">← ${esc(STAGE_LABELS[STAGES[i - 1]])}</button>` : ''
+  if (!isHost(session)) return `<p class="dim">${st.votesOpen ? 'Waiting for the host to continue…' : 'Waiting for the host to reveal the votes…'}</p>`
+  return st.votesOpen
+    ? `<div class="hostbar row">${back}<button class="primary" data-act="next">See results &amp; discuss →</button></div>`
+    : `<div class="hostbar row">${back}<button class="primary" data-act="endVote">Reveal votes →</button></div>`
 }
 
 function discussView(st, session, ui) {
@@ -445,7 +483,6 @@ export function bindUI(root, session, ui, hooks) {
       case 'createRoom': hooks.createRoom(val('name')); break
       case 'joinCode': hooks.joinRoom((val('joinCode') || '').trim().toUpperCase(), val('joinName')); break
       case 'setName': session.submit({ type: 'setName', name: val('name') }); ui.drafts.name = ''; break
-      case 'weather': session.submit({ type: 'setWeather', emoji: ui.weatherEmoji }); break
       case 'addCard': {
         const text = val('col:' + form.dataset.column)
         if (text.trim()) session.submit({ type: 'addCard', column: form.dataset.column, text })
@@ -475,7 +512,8 @@ export function bindUI(root, session, ui, hooks) {
       case 'copyLink': // invite link: room code only, never the host key
         copyText(location.origin + location.pathname + '#room=' + ui.room); flash(el, '✓ copied'); break
       case 'copyMd': copyText(st ? toMarkdown(st) : ''); flash(el, '✓ copied'); break
-      case 'pickWeather': ui.weatherEmoji = el.dataset.emoji; renderApp(root, session, ui); break
+      case 'pickWeather': session.submit({ type: 'setWeather', emoji: el.dataset.emoji }); break
+      case 'revealWeather': session.submit({ type: 'revealWeather' }); break
       case 'confirmJoin': {
         const p = ui.preview
         ui.preview = null

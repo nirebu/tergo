@@ -37,7 +37,7 @@ export function newHostKey() {
 
 export function createState({ room, hostId, hostKey = null, now }) {
   return {
-    v: 3,
+    v: 4,
     room,
     hostId,
     hostKey,
@@ -47,6 +47,7 @@ export function createState({ room, hostId, hostKey = null, now }) {
     peers: { [hostId]: { id: hostId, name: 'Host', color: PALETTE[0], joinedAt: now } },
     settings: { votesPerPerson: 5, timerMinutes: 5, allowSelfVote: false },
     weather: {},          // peerId -> {emoji, word, at}
+    weatherRevealed: false, // host reveals the overall weather; locks all picks
     cards: [],            // {id, column, text, authorId, hidden, groupId, createdAt, editedAt}
     groups: [],           // {id, title, createdAt}
     votes: {},            // peerId -> {cardId: count} — several votes may land on one card
@@ -90,8 +91,15 @@ export function applyAction(state, a, ctx) {
     }
     case 'setWeather': {
       if (!me || !['lobby', 'weather'].includes(state.stage)) return false
+      if (state.weatherRevealed) return false // picks are locked once revealed
       if (!WEATHERS.includes(a.emoji)) return false
       state.weather[ctx.peerId] = { emoji: a.emoji, word: clampText(a.word, 60), at: ctx.now }
+      return true
+    }
+    case 'revealWeather': {
+      // host reveals the overall weather; from then on picks cannot change
+      if (!ctx.isHost || state.stage !== 'weather') return false
+      state.weatherRevealed = true
       return true
     }
     case 'addCard': {
@@ -168,6 +176,7 @@ export function applyAction(state, a, ctx) {
     }
     case 'castVote': {
       if (state.stage !== 'vote') return false
+      if (state.votesOpen) return false // locked once the host has revealed the votes
       const c = state.cards.find(x => x.id === a.cardId)
       if (!c || c.hidden) return false
       const my = (state.votes[ctx.peerId] ||= {})
@@ -183,7 +192,7 @@ export function applyAction(state, a, ctx) {
       return true
     }
     case 'endVote': {
-      // host forces the vote to end: reveal everyone's votes immediately
+      // host reveals everyone's votes immediately — and locks further voting
       if (!ctx.isHost || state.stage !== 'vote') return false
       state.votesOpen = true
       return true
@@ -265,30 +274,39 @@ export function votesRemaining(state, peerId) {
   return Math.max(0, state.settings.votesPerPerson - totalCast(state, peerId))
 }
 
-// Votes stay hidden during the vote stage until every participant has cast at
-// least one vote, or the host forces the vote to end (votesOpen). Once the
-// retro moves past voting, votes are always visible.
+// Progress hint only — having everyone voted does NOT reveal the counts.
 export function allVoted(state) {
   const ids = Object.keys(state.peers)
   return ids.length > 0 && ids.every(pid => totalCast(state, pid) > 0)
 }
 
+// Votes stay private during the vote stage until the host reveals them
+// (endVote → votesOpen); once the retro moves past voting, votes are public.
 export function votesVisible(state) {
-  return state.votesOpen === true || state.stage === 'discuss' || state.stage === 'done' || allVoted(state)
+  return state.votesOpen === true || state.stage === 'discuss' || state.stage === 'done'
+}
+
+// Weather picks are hidden during the weather stage until the host reveals
+// them; in every other stage the report is public.
+export function weatherVisible(state) {
+  if (state.stage === 'weather') return state.weatherRevealed === true
+  return true
 }
 
 // Upgrade persisted/broadcast state to the current version:
-// v1 boolean votes -> v2 vote counts; v2 -> v3 adds the room hostKey.
+// v1 boolean votes -> v2 vote counts; v2 -> v3 adds the room hostKey;
+// v3 -> v4 adds the weatherRevealed flag.
 export function migrateState(s) {
   if (!s || typeof s !== 'object') return s
   if (s.votesOpen === undefined) s.votesOpen = false
   if (s.hostKey === undefined) s.hostKey = null
+  if (s.weatherRevealed === undefined) s.weatherRevealed = false
   if (s.v < 2 && s.votes) {
     for (const pid of Object.keys(s.votes))
       for (const cid of Object.keys(s.votes[pid]))
         if (s.votes[pid][cid] === true) s.votes[pid][cid] = 1
   }
-  s.v = 3
+  s.v = 4
   return s
 }
 
