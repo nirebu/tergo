@@ -7,28 +7,76 @@ import {
 import { toMarkdown, toJson } from './export.js'
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+// truncate at a word boundary so labels never cut mid-word
+const snip = (s, n) => { s = String(s); return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, '') + '…' }
+// clipboard with fallback for non-secure contexts (file://)
+function copyText(t) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(t)
+  const ta = document.createElement('textarea')
+  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'
+  document.body.appendChild(ta); ta.select()
+  try { document.execCommand('copy') } catch {}
+  ta.remove()
+}
+// transient "copied" feedback on the clicked button
+const flash = (el, txt) => { const old = el.textContent; el.textContent = txt; el.disabled = true; setTimeout(() => { el.textContent = old; el.disabled = false }, 1200) }
+// vote budget pips: filled = remaining, hollow = spent
+const pips = (on, total) => `<span class="pips" title="${on} of ${total}">${'<i class="on"></i>'.repeat(Math.max(0, on))}${'<i></i>'.repeat(Math.max(0, total - on))}</span>`
 const colDef = id => COLUMNS.find(c => c.id === id)
 const peerName = (st, id) => st.peers[id]?.name || 'someone'
 const isHost = (session) => session.state?.hostId === session.selfId
 
 // ---------------------------------------------------------------------------
+// Full re-render on every state change. To keep typing smooth when a peer's
+// update lands mid-edit, capture focus + caret + scroll before replacing the
+// DOM and restore them right after.
 export function renderApp(root, session, ui) {
-  if (!ui.room) { renderLanding(root, ui); return }
+  const active = document.activeElement
+  const focusDraft = active && root.contains(active) && active.dataset?.draft ? active.dataset.draft : null
+  const caret = focusDraft && 'selectionStart' in active ? { s: active.selectionStart, e: active.selectionEnd } : null
+  const scrollY = window.scrollY
+  if (ui.preview) { renderPreview(root, session, ui) } else if (!ui.room) { renderLanding(root, ui) } else { renderRoom(root, session, ui) }
+  if (focusDraft) {
+    const el = root.querySelector(`[data-draft="${CSS.escape(focusDraft)}"]`)
+    if (el) {
+      el.focus({ preventScroll: true })
+      if (caret && el.setSelectionRange) { try { el.setSelectionRange(caret.s, caret.e) } catch {} }
+    }
+  }
+  window.scrollTo(0, scrollY)
+}
+
+function renderRoom(root, session, ui) {
   const st = session?.state
   root.innerHTML = `
     <header class="topbar">
       <div class="brand">tergo<span class="tag">serverless retro</span></div>
       <div class="roomchip" title="Room code">
         <span class="lbl">room</span><b id="roomCode">${esc(ui.room)}</b>
-        <button data-act="copyCode" title="Copy room code">copy</button>
-        <button data-act="copyLink" title="Copy invite link">link</button>
+        <button data-act="copyCode" title="Copy room code" aria-label="Copy room code">copy</button>
+        <button data-act="copyLink" title="Copy invite link" aria-label="Copy invite link">link</button>
       </div>
       ${st ? stepper(st, session) : ''}
-      <div class="peers" id="peerChips">${st ? peerChips(st, session) : '<span class="dim">connecting…</span>'}</div>
     </header>
-    <main id="view">${st ? stageView(st, session, ui) : '<div class="dim pad">connecting to room…</div>'}</main>
-    <footer class="foot"><span id="statusLine">${statusText(session)}</span></footer>
+    <div class="layout">
+      <main id="view">${st ? stageView(st, session, ui) : '<div class="dim pad">connecting to room…</div>'}</main>
+      <aside class="sidebar">
+        <h3>People</h3>
+        ${st ? peopleList(st, session) : '<span class="dim">connecting…</span>'}
+        <p class="status dim" id="statusLine">${statusText(session)}</p>
+      </aside>
+    </div>
   `
+}
+
+// connected users: vertical list in the right sidebar (horizontal strip on
+// narrow screens — see the media query in styles.css)
+function peopleList(st, session) {
+  return `<ul class="people">${Object.values(st.peers).map(p => {
+    const w = st.weather[p.id]
+    const me = p.id === session.selfId
+    return `<li style="--c:${p.color}"><i></i><span class="pname">${esc(p.name)}${me ? ' <span class="dim">(you)</span>' : ''}</span>${p.id === st.hostId ? '<span class="hosttag">host</span>' : ''}${w ? `<span class="w">${w.emoji}</span>` : ''}</li>`
+  }).join('')}</ul>`
 }
 
 function statusText(session) {
@@ -44,14 +92,14 @@ function statusText(session) {
 function stepper(st, session) {
   const cur = STAGES.indexOf(st.stage)
   const host = isHost(session)
-  return `<nav class="stepper">${STAGES.map((s, i) => {
+  return `<nav class="stepper" aria-label="Retro stages">${STAGES.map((s, i) => {
     const cls = `step ${i < cur ? 'done' : ''} ${i === cur ? 'cur' : ''}`
-    const label = `${i < cur ? '✓' : i + 1}. ${STAGE_LABELS[s]}`
+    const mark = `<span class="n">${i < cur ? '✓' : i + 1}</span>${esc(STAGE_LABELS[s])}`
     // the host can click any stage to jump back for consultation
     return host
-      ? `<button class="${cls}" data-act="goto" data-stage="${s}" title="Jump to ${esc(STAGE_LABELS[s])}">${esc(label)}</button>`
-      : `<span class="${cls}">${esc(label)}</span>`
-  }).join('<span class="arrow">→</span>')}</nav>`
+      ? `<button class="${cls}" data-act="goto" data-stage="${s}" title="Jump to ${esc(STAGE_LABELS[s])}">${mark}</button>`
+      : `<span class="${cls}" aria-current="${i === cur ? 'step' : undefined}">${mark}</span>`
+  }).join('')}</nav>`
 }
 
 function peerChips(st, session) {
@@ -69,16 +117,16 @@ function renderLanding(root, ui) {
       <p class="sub">Calm, staged team retrospectives — humans at the center.<br>
       No server, no accounts: one person opens a room, everyone else joins with the code.
       Everything syncs peer-to-peer over WebRTC.</p>
-      <div class="cards2">
-        <form data-form="createRoom" class="panel">
+      <div class="panel joinpanel">
+        <form data-form="createRoom" class="half">
           <h2>Start a new retro</h2>
-          <input id="nameInput" data-draft="name" maxlength="40" placeholder="your name" value="${esc(ui.drafts.name || '')}" required>
+          <input id="nameInput" data-draft="name" maxlength="40" placeholder="your display name" value="${esc(ui.drafts.name || '')}" required>
           <button class="primary">Create room →</button>
         </form>
-        <form data-form="joinCode" class="panel">
+        <form data-form="joinCode" class="half">
           <h2>Join with a code</h2>
-          <input data-draft="joinName" maxlength="40" placeholder="your name" value="${esc(ui.drafts.joinName || '')}" required>
-          <input data-draft="joinCode" placeholder="ROOM CODE" maxlength="5" style="text-transform:uppercase" required>
+          <input data-draft="joinName" maxlength="40" placeholder="your display name" value="${esc(ui.drafts.joinName || '')}" required>
+          <input data-draft="joinCode" placeholder="ROOM CODE" maxlength="8" style="text-transform:uppercase" required>
           <button class="primary">Join →</button>
         </form>
       </div>
@@ -89,6 +137,41 @@ function renderLanding(root, ui) {
         <li><b>Vote</b> — spend your votes to decide what to discuss.</li>
         <li><b>Discuss</b> — top-voted cards highlighted, with notes & action items.</li>
       </ol>
+    </main>`
+}
+
+// --- join mezzanine ---------------------------------------------------------
+// Shown after entering a room code, before committing: who is already in the
+// room and what stage the retro is at. Invite-link URLs skip this.
+function renderPreview(root, session, ui) {
+  const st = session?.state
+  const p = ui.preview
+  const others = st ? Object.values(st.peers).filter(x => x.id !== session.selfId) : []
+  root.innerHTML = `
+    <main class="landing preview">
+      <h1 class="preview-mark">tergo</h1>
+      <div class="panel preview-card">
+        <span class="preview-lbl">Room</span>
+        <div class="bigcode">${esc(p.code)}</div>
+        ${st ? `
+          <p class="preview-stage">${st.stage === 'lobby' ? 'Not started yet' : 'Retro in progress'} —
+            <b>${esc(STAGE_LABELS[st.stage])}</b> (stage ${STAGES.indexOf(st.stage) + 1} of ${STAGES.length})</p>
+          <nav class="stepper">${STAGES.map((s, i) => {
+            const cur = STAGES.indexOf(st.stage)
+            return `<span class="step ${i < cur ? 'done' : ''} ${i === cur ? 'cur' : ''}"><span class="n">${i < cur ? '✓' : i + 1}</span>${esc(STAGE_LABELS[s])}</span>`
+          }).join('')}</nav>
+          ${others.length ? `
+            <p class="dim preview-who">${others.length} participant${others.length > 1 ? 's' : ''} already in:</p>
+            <div class="peers">${others.map(x => {
+              const w = st.weather[x.id]
+              return `<span class="chip" style="--c:${x.color}"><i></i>${esc(x.name)}${x.id === st.hostId ? ' <span class="hosttag">host</span>' : ''}${w ? ' ' + w.emoji : ''}</span>`
+            }).join('')}</div>` : '<p class="dim preview-who">No one is in this room yet — you’ll start it as the host.</p>'}
+        ` : '<p class="dim pad-sm">Looking up room…</p>'}
+        <div class="preview-actions">
+          <button class="ghost" data-act="cancelPreview">← Back</button>
+          <button class="primary" data-act="confirmJoin">Join as ${esc(p.name || 'anon')} →</button>
+        </div>
+      </div>
     </main>`
 }
 
@@ -119,10 +202,15 @@ function lobbyView(st, session, ui) {
     <section class="panel">
       <h2>Lobby — room ${esc(st.room)}</h2>
       <p class="dim">Share the room code or invite link. ${Object.keys(st.peers).length} participant(s) connected.</p>
-      <form data-form="setName" class="inline">
-        <input data-draft="name" maxlength="40" placeholder="your name" value="${esc(st.peers[session.selfId]?.name && st.peers[session.selfId].name !== 'anon' ? st.peers[session.selfId].name : ui.drafts.name || '')}">
-        <button>Set name</button>
-      </form>
+      <div class="namebox">
+        <span class="fldlbl">Your display name</span>
+        <p class="nb-hint">This is <b>your</b> name — it shows next to your cards, votes and weather check-in, and in the People list.
+        It does <b>not</b> rename the room: the room is identified by its code, <b>${esc(st.room)}</b>.</p>
+        <form data-form="setName" class="inline">
+          <input data-draft="name" maxlength="40" placeholder="e.g. Alice" value="${esc(st.peers[session.selfId]?.name && st.peers[session.selfId].name !== 'anon' ? st.peers[session.selfId].name : ui.drafts.name || '')}">
+          <button>Save name</button>
+        </form>
+      </div>
       ${host ? `
       <details class="settings" open><summary>Retro settings</summary>
         <label>Votes per person <input type="number" min="1" max="20" data-setting="votesPerPerson" value="${st.settings.votesPerPerson}"></label>
@@ -148,7 +236,7 @@ function weatherView(st, session, ui) {
       </form>
       <ul class="weatherlist">${Object.values(st.peers).map(p => {
         const w = st.weather[p.id]
-        return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `${w.emoji} ${esc(w.word)}` : '<span class="dim">…</span>'}</li>`
+        return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `<span class="dim">${esc(w.word)}</span><span class="w">${w.emoji}</span>` : '<span class="dim">hasn’t checked in…</span>'}</li>`
       }).join('')}</ul>
       ${hostBar(st, session, 'Reveal & start assessing')}
     </section>`
@@ -177,8 +265,8 @@ function cardEl(st, session, ui, c, opts = {}) {
     <div class="meta">
       <span class="author" style="--c:${st.peers[c.authorId]?.color || '#888'}">${esc(peerName(st, c.authorId))}${mine ? ' (you)' : ''}</span>
       ${open && votes ? `<span class="votes">${votes} vote${votes > 1 ? 's' : ''}${voters.length ? ' · ' + voters.map(v => esc(v.name)).join(', ') : ''}</span>` : ''}
-      ${opts.votable ? `<span class="votelabel">${myN ? `your votes ×${myN}` : 'click to spend a vote'}</span>` : ''}
-      ${opts.votable && myN ? `<button class="sm" data-act="unvote" data-id="${c.id}" title="Take one vote back">−1</button>` : ''}
+      ${opts.votable ? `<span class="votelabel">${myN ? `your votes ${pips(myN, myN)}` : 'click to vote +1'}</span>` : ''}
+      ${opts.votable && myN ? `<button class="sm unvote" data-act="unvote" data-id="${c.id}" title="Take one vote back">−1</button>` : ''}
       ${opts.editable ? `<span class="tools"><button class="sm" data-act="editCard" data-id="${c.id}">edit</button><button class="sm" data-act="deleteCard" data-id="${c.id}">delete</button></span>` : ''}
     </div>
   </div>`
@@ -199,7 +287,7 @@ function assessView(st, session, ui) {
               <textarea data-draft="col:${col.id}" rows="2" maxlength="500" placeholder="add a card…" required>${esc(ui.drafts['col:' + col.id] || '')}</textarea>
               <button class="sm">Add</button>
             </form>
-            <div class="cards">${cards.map(c => cardEl(st, session, ui, c, { editable: true })).join('') || '<p class="dim">empty</p>'}</div>
+            <div class="cards">${cards.map(c => cardEl(st, session, ui, c, { editable: true })).join('') || '<div class="empty">no cards yet — add one above</div>'}</div>
           </div>`
         }).join('')}
       </div>
@@ -218,7 +306,7 @@ function groupView(st, session, ui) {
       </div>
       <div id="ungrouped" class="dropzone" data-group="">
         <h3>Ungrouped</h3>
-        <div class="cards">${ungrouped.map(c => cardEl(st, session, ui, c, { draggable: true, editable: true })).join('') || '<p class="dim">all grouped</p>'}</div>
+        <div class="cards">${ungrouped.map(c => cardEl(st, session, ui, c, { draggable: true, editable: true })).join('') || '<div class="empty">all cards are grouped</div>'}</div>
       </div>
       <div class="groups">
         ${st.groups.map(g => {
@@ -230,7 +318,7 @@ function groupView(st, session, ui) {
                 : `<h3 data-act="editGroup" data-id="${g.id}" title="rename">${esc(g.title)}</h3>`}
               <button class="sm" data-act="deleteGroup" data-id="${g.id}">remove</button>
             </div>
-            <div class="cards">${cards.map(c => cardEl(st, session, ui, c, { draggable: true, editable: true })).join('') || '<p class="dim">drop cards here</p>'}</div>
+            <div class="cards">${cards.map(c => cardEl(st, session, ui, c, { draggable: true, editable: true })).join('') || '<div class="empty">drop cards here</div>'}</div>
           </div>`
         }).join('')}
       </div>
@@ -248,9 +336,12 @@ function voteView(st, session, ui) {
   const groupCard = g => st.cards.filter(c => c.groupId === g.id)
   return `
     <section>
-      <p class="big">You have <b id="votesLeft">${remaining}</b> / ${st.settings.votesPerPerson} votes left.
-        Click a card to spend a vote on it — you can stack several votes on the same card if you really want to discuss it.
-        Use <b>−1</b> on a card to take one vote back.${st.settings.allowSelfVote ? '' : " You can't vote for your own cards."}</p>
+      <div class="votebar">
+        <span>Your votes</span>
+        <b id="votesLeft">${remaining}</b><span class="dim">/ ${st.settings.votesPerPerson} left</span>
+        ${pips(remaining, st.settings.votesPerPerson)}
+        <span class="dim">click a card to spend one — stack several on the same card, or use −1 to take one back.${st.settings.allowSelfVote ? '' : ' No voting for your own cards.'}</span>
+      </div>
       <p class="dim">${open
         ? 'Votes are now visible to everyone.'
         : `Votes stay hidden until everyone has voted (${votedNames.length}/${peerList.length} voted${votedNames.length ? ': ' + esc(votedNames.join(', ')) : ''}), or the host reveals them early.`}</p>
@@ -281,8 +372,9 @@ function discussView(st, session, ui) {
       <div class="highlight" id="highlight">
         <div class="hl-head"><span class="dot"></span><b>Now discussing</b>
           <span class="timer" id="timerText"></span>
-          <button class="sm" data-act="clearDiscussing">✕ clear</button>
+          <button class="sm ghost" data-act="clearDiscussing">✕ clear</button>
         </div>
+        <div class="timerbar"><i id="timerBar"></i></div>
         <p class="hl-text">${esc(cur.text)}</p>
         <div class="meta"><span class="author" style="--c:${st.peers[cur.authorId]?.color || '#888'}">${esc(peerName(st, cur.authorId))}</span>
           <span class="votes">${voteCount(st, cur.id)} vote${voteCount(st, cur.id) > 1 ? 's' : ''}</span>
@@ -291,17 +383,17 @@ function discussView(st, session, ui) {
         <form data-form="note" class="inline"><input data-draft="note" maxlength="1000" placeholder="add a note for this card…"><button class="sm">Note</button></form>
       </div>` : '<p class="dim">Pick a card below to highlight it for discussion.</p>'}
       <div class="row">
-        ${next ? `<button data-act="discuss" data-id="${next.id}">${cur ? 'Next up: ' : 'Start with: '}${esc(next.text.slice(0, 60))} (${voteCount(st, next.id)} votes)</button>` : ''}
+        ${next ? `<button data-act="discuss" data-id="${next.id}">${cur ? '▶ Next up: ' : '▶ Start with: '}${esc(snip(next.text, 60))} (${voteCount(st, next.id)} votes)</button>` : ''}
       </div>
       <h3>All cards, by votes</h3>
       <div class="cards">${sorted.map(c => cardEl(st, session, ui, c, { clickAct: 'discuss' })).join('')}</div>
       <div class="panel actionitems">
         <h3>Action items</h3>
-        <ul>${st.actionItems.map(a => `<li class="${a.done ? 'done' : ''}">
-          <button class="sm" data-act="toggleAction" data-id="${a.id}">${a.done ? '☑' : '☐'}</button>
+        ${st.actionItems.length ? `<ul>${st.actionItems.map(a => `<li class="${a.done ? 'done' : ''}">
+          <button class="sm ghost" data-act="toggleAction" data-id="${a.id}" title="Mark done">${a.done ? '☑' : '☐'}</button>
           ${esc(a.text)} <span class="dim">— ${esc(peerName(st, a.authorId))}</span>
-          <button class="sm" data-act="deleteAction" data-id="${a.id}">remove</button></li>`).join('') || '<li class="dim">none yet</li>'}</ul>
-        <form data-form="actionItem" class="inline"><input data-draft="actionText" maxlength="500" placeholder="new action item…"><button class="sm">Add</button></form>
+          <button class="sm ghost rm" data-act="deleteAction" data-id="${a.id}">remove</button></li>`).join('')}</ul>` : '<div class="empty">no action items yet</div>'}
+        <form data-form="actionItem" class="inline" style="margin-top:12px"><input data-draft="actionText" maxlength="500" placeholder="new action item…"><button class="sm">Add</button></form>
       </div>
       ${hostBar(st, session, 'Finish & summarize')}
     </section>`
@@ -318,7 +410,7 @@ function doneView(st, session, ui) {
         <button data-act="copyMd">Copy Markdown</button>
       </div>
       <h3>Weather</h3>
-      <ul class="weatherlist">${Object.values(st.peers).map(p => { const w = st.weather[p.id]; return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? w.emoji + ' ' + esc(w.word) : '—'}</li>` }).join('')}</ul>
+      <ul class="weatherlist">${Object.values(st.peers).map(p => { const w = st.weather[p.id]; return `<li><span class="chip" style="--c:${p.color}"><i></i>${esc(p.name)}</span> ${w ? `<span class="dim">${esc(w.word)}</span><span class="w">${w.emoji}</span>` : '<span class="dim">—</span>'}</li>` }).join('')}</ul>
       <h3>What we discussed</h3>
       ${[...st.groups].map(g => {
         const cards = st.cards.filter(c => c.groupId === g.id)
@@ -327,7 +419,7 @@ function doneView(st, session, ui) {
       }).join('')}
       ${(() => { const loose = st.cards.filter(c => !c.groupId); return loose.length ? `<h4>Ungrouped</h4><ul>${sortByVotesLocal(st, loose).map(c => `<li>${esc(c.text)} — ${voteCount(st, c.id)} vote${voteCount(st, c.id) > 1 ? 's' : ''}</li>`).join('')}</ul>` : '' })()}
       <h3>Action items</h3>
-      <ul>${st.actionItems.map(a => `<li class="${a.done ? 'done' : ''}">${a.done ? '☑' : '☐'} ${esc(a.text)} <span class="dim">— ${esc(peerName(st, a.authorId))}</span></li>`).join('') || '<li class="dim">none</li>'}</ul>
+      ${st.actionItems.length ? `<ul>${st.actionItems.map(a => `<li class="${a.done ? 'done' : ''}">${a.done ? '☑' : '☐'} ${esc(a.text)} <span class="dim">— ${esc(peerName(st, a.authorId))}</span></li>`).join('')}</ul>` : '<p class="dim">none</p>'}
       <p class="dim">Tip: re-open this room code later — the host's browser keeps the state and can re-share the export.</p>
     </section>`
 }
@@ -381,11 +473,18 @@ export function bindUI(root, session, ui, hooks) {
     const act = el.dataset.act
     const st = session.state
     switch (act) {
-      case 'copyCode': navigator.clipboard?.writeText(ui.room); break
+      case 'copyCode': copyText(ui.room); flash(el, '✓ copied'); break
       case 'copyLink': // invite link: room code only, never the host key
-        navigator.clipboard?.writeText(location.origin + location.pathname + '#room=' + ui.room); break
-      case 'copyMd': navigator.clipboard?.writeText(st ? toMarkdown(st) : ''); break
+        copyText(location.origin + location.pathname + '#room=' + ui.room); flash(el, '✓ copied'); break
+      case 'copyMd': copyText(st ? toMarkdown(st) : ''); flash(el, '✓ copied'); break
       case 'pickWeather': ui.weatherEmoji = el.dataset.emoji; renderApp(root, session, ui); break
+      case 'confirmJoin': {
+        const p = ui.preview
+        ui.preview = null
+        if (p?.name && session.state) session.submit({ type: 'setName', name: p.name })
+        break
+      }
+      case 'cancelPreview': hooks.cancelPreview(); break
       case 'next': {
         if (!st) break
         const i = STAGES.indexOf(st.stage)
@@ -408,7 +507,6 @@ export function bindUI(root, session, ui, hooks) {
       case 'editGroup': ui.editingGroup = el.dataset.id; renderApp(root, session, ui); break
       case 'deleteGroup': session.submit({ type: 'deleteGroup', groupId: el.dataset.id }); break
       case 'autoGroup': session.submit({ type: 'autoGroup' }); break
-      case 'vote': session.submit({ type: 'toggleVote', cardId: el.dataset.id }); break
       case 'discuss': session.submit({ type: 'setDiscussing', cardId: el.dataset.id }); break
       case 'clearDiscussing': session.submit({ type: 'setDiscussing', cardId: null }); break
       case 'toggleAction': session.submit({ type: 'toggleActionItem', id: el.dataset.id }); break
@@ -417,6 +515,12 @@ export function bindUI(root, session, ui, hooks) {
       case 'exportJson': download('retro-' + (st?.room || 'room') + '.json', toJson(st), 'application/json'); break
     }
     renderApp(root, session, ui)
+  })
+  // keyboard activation for card-like controls (cards carry role="button")
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    const el = e.target.closest?.('[data-act][role="button"]')
+    if (el) { e.preventDefault(); el.click() }
   })
   // drag & drop for grouping
   root.addEventListener('dragstart', e => {
@@ -440,6 +544,8 @@ export function bindUI(root, session, ui, hooks) {
       renderApp(root, session, ui)
     }
   })
+  // make sure no dropzone stays highlighted if a drag is cancelled
+  root.addEventListener('dragend', () => root.querySelectorAll('.dropzone.over').forEach(z => z.classList.remove('over')))
 }
 
 function download(name, content, mime) {

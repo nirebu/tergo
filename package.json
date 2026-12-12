@@ -7,7 +7,8 @@
     "test": "node --test test/",
     "build": "esbuild src/main.js --bundle --format=iife --outfile=bundle.js --minify",
     "serve": "python3 -m http.server 8000",
-    "e2e": "node test/e2e.mjs"
+    "e2e": "node test/e2e.mjs",
+    "test:ui": "node test/ui.smoke.mjs"
   },
   "keywords": [],
   "author": "",

@@ -1,0 +1,58 @@
+# tergo — repo guidelines
+
+Serverless team retrospectives: staged retro, P2P over WebRTC (trystero), no
+server. `index.html` runs standalone; `bundle.js` is built from `src/`.
+
+## Commands
+
+- `npm run build` — rebuild `bundle.js` from `src/` with esbuild. **Always run
+  after editing anything in `src/`** (the page loads `bundle.js`, not `src/`).
+- `npm test` — unit tests for the state reducer + protocol (no network).
+- `npm run test:ui` — headless-Chromium UI smoke test, drives the real DOM
+  through every stage; no network needed.
+- `npm run e2e` — full two-browser P2P e2e over real WebRTC; needs public
+  tracker/relay network access.
+- `npm run serve` — static server on http://localhost:8000
+
+## UI / design guidelines
+
+- **Theme**: warm "calm paper". All colors come from the CSS variables in
+  `styles.css` (`:root`, overridden under `prefers-color-scheme: dark`).
+  Never hardcode colors in markup or JS; dark mode must work via variables.
+- **Straight lines only — no curved anything.** `--radius` and `--radius-sm`
+  are `0px` and every `border-radius` in `styles.css` is `0`: panels, cards,
+  the people sidebar, columns, buttons, chips, stepper pills, inputs, tags,
+  even the small dots/pips are squares. The 3px top rules (landing card,
+  mezzanine, sidebar, assess columns) are perfectly straight lines. Never
+  introduce `border-radius` > 0 or rounded "eyebrow" labels.
+- **Landing page**: ONE card divided in two halves — create (left) | join
+  (right) — split by a straight vertical divider. Both CTAs are full-width and
+  anchored at the bottom of their half at the same level (flex column with
+  `margin-top: auto`), so the two buttons always align.
+- **Room codes are 8 characters** (alphabet excludes ambiguous chars).
+  Keep these in sync: `roomCode()` in `src/net.js`, the `slice(0, …)` in
+  `boot()` in `src/main.js`, the join input `maxlength` in `src/ui.js`, and the
+  length assertions in `test/e2e.mjs` / `test/ui.smoke.mjs`.
+- **Joining by code shows a mezzanine screen first**: the room code, the
+  current stage (label + static stepper), and who is already in the room
+  (participant chips with host tag + weather) before committing. Invite links
+  (`#room=CODE` in the URL hash) auto-join without the mezzanine.
+- **Top bar holds only**: brand, room-code chip (copy/link), and the stage
+  stepper. Connected users live in a **right sidebar** (`.sidebar`, "People"
+  list + connection status) on wide screens (≥1000px); on narrow screens the
+  sidebar collapses to a horizontal chip strip above the stage view.
+- **Name field semantics**: "set name" always sets *your own display name*
+  (shown next to your cards/votes/weather and in the People list) — never the
+  room's name; rooms are identified by their code. The lobby field must say so
+  ("Your display name" + a hint that the room is identified by its code).
+- **Rendering model**: full re-render on every state change. Ephemeral UI
+  state (drafts, editing, preview) lives in the `ui` object keyed by
+  `data-draft` so re-renders don't wipe it. `renderApp` must preserve
+  focus/caret/scroll across the re-render.
+- **Stable test hooks** — do not rename: `form[data-form="createRoom"]` with
+  its input + button (e2e types/clicks them), `.summary` on the done view,
+  `window.__tergo` debug handle, `data-act`/`data-form` attributes.
+- **Accessibility**: `:focus-visible` rings, `aria-label`s on icon-only
+  buttons, `--dim` text must keep ≥4.5:1 contrast, respect
+  `prefers-reduced-motion`, and anything with `role="button"` must be
+  keyboard-activatable (Enter/Space via the delegated keydown in `bindUI`).

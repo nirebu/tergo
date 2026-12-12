@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>tergo</title>
+  <style>
+    :root { --accent-strong: #4c6e53; }
+    @media (prefers-color-scheme: dark) { :root { --accent-strong: #a5c9ac; } }
+    path { fill: var(--accent-strong); }
+  </style>
+  <path fill-rule="evenodd" d="M30 4Q36 4 41 6C41 16 48 23 58 23Q60 27 60 32C60 48 47 58 31 58Q25 58 20 56L7 62Q5 63 6 60L9 48Q2 41 2 31C2 15 14 4 30 4Z
+    M16 24Q25 23 27 14H33V24H43V31H33V39C33 44 38 44 43 40L46 45C38 53 24 52 24 40V31H16Z"/>
+  <path d="M53 0C54.5 7 56 8.5 63 10C56 11.5 54.5 13 53 20C51.5 13 50 11.5 43 10C50 8.5 51.5 7 53 0Z"/>
+</svg>

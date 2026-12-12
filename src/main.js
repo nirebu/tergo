@@ -6,7 +6,7 @@ import { renderApp, bindUI } from './ui.js'
 import { toMarkdown } from './export.js'
 
 const root = document.getElementById('app')
-const ui = { room: null, drafts: {}, weatherEmoji: null, editingCard: null, editingGroup: null }
+const ui = { room: null, drafts: {}, weatherEmoji: null, editingCard: null, editingGroup: null, preview: null }
 let session = null
 let net = null
 
@@ -64,7 +64,7 @@ function syncUrl() {
 
 function boot() {
   const params = new URLSearchParams(location.hash.slice(1))
-  const room = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)
+  const room = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
   const hostKey = params.get('host') || null
   if (room) start(room, hostKey)
   else { ui.room = null; renderApp(root, session, ui) }
@@ -81,8 +81,17 @@ const hooks = {
     if (!code) return
     localStorage.setItem(NAME_KEY, name)
     ui.drafts.name = name
+    // mezzanine first: peek at the room (who's in, what stage) before joining
+    ui.preview = { code, name }
     start(code) // fresh random key; claims host only if this tab created the room
-    session.submit({ type: 'setName', name })
+  },
+  cancelPreview() {
+    if (session) session.destroy()
+    if (net) net.leave()
+    session = null; net = null
+    ui.room = null; ui.preview = null
+    history.replaceState(null, '', location.pathname + location.search)
+    renderApp(root, session, ui)
   },
 }
 
@@ -103,7 +112,14 @@ setInterval(() => {
   const total = st.settings.timerMinutes * 60
   const elapsed = Math.floor((Date.now() - st.discussStartedAt) / 1000)
   const left = Math.max(0, total - elapsed)
-  el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  const txt = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  el.textContent = txt
+  el.classList.toggle('low', left <= 60 && total > 0)
+  const bar = document.getElementById('timerBar')
+  if (bar) {
+    bar.style.width = (total ? Math.max(0, (left / total) * 100) : 0) + '%'
+    bar.classList.toggle('low', left <= 60 && total > 0)
+  }
 }, 1000)
 
 window.addEventListener('hashchange', boot)

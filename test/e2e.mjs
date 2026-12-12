@@ -56,7 +56,7 @@ try {
   log('A dom:', await A.evaluate(() => document.body.innerHTML.slice(0, 120)));
   await A.bringToFront(); await A.type('form[data-form="createRoom"] input', 'Alice'); log('typed name')
   await A.click('form[data-form="createRoom"] button')
-  const created = await waitFor(A, () => window.__tergo?.ui?.room?.length === 5, 10000, 'room created')
+  const created = await waitFor(A, () => window.__tergo?.ui?.room?.length === 8, 10000, 'room created')
   const room = await A.evaluate(() => window.__tergo.ui.room)
   assert(created && !!room, `A created room ${room}`)
 

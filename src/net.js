@@ -36,7 +36,7 @@ export function connect(roomCode, handlers) {
 export function roomCode() {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
   let s = ''
-  const bytes = new Uint8Array(5)
+  const bytes = new Uint8Array(8)
   crypto.getRandomValues(bytes)
   for (const b of bytes) s += A[b % A.length]
   return s
