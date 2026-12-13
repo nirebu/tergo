@@ -4,7 +4,7 @@
   "description": "Serverless team retrospectives - staged, P2P, human-centered",
   "private": true,
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "build": "node scripts/build.mjs",
     "dist": "npm run build && npm run stage",
     "stage": "node scripts/dist.mjs",
