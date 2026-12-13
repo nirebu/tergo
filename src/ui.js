@@ -3,6 +3,7 @@ import {
   TIMER_SETTINGS, remainingMs, isReady, canSetReady,
 } from './state.js'
 import { isRoomCode } from './net.js'
+import { VERSION } from './version.js'
 import { esc, hostBar, isHost } from './view.js'
 import { assessView, groupView, voteBudget, voteView } from './board.js'
 import { discussView, doneView, submitDiscussion } from './discussion.js'
@@ -59,6 +60,15 @@ export function renderApp(root, session, ui) {
   if (ui.preview) renderPreview(root, session, ui)
   else if (!ui.room) renderLanding(root, ui)
   else renderRoom(root, session, ui)
+  const peers = st ? Object.values(st.peers).filter(p => p.id !== session.selfId) : []
+  root.insertAdjacentHTML('beforeend', `<footer class="about dim">
+    <strong>About Tergo</strong>
+    <div>Version ${esc(VERSION.release)} · Build ${VERSION.build} · Protocol ${VERSION.protocol}</div>
+    ${peers.map(p => {
+      const v = session.versions.get(p.id)
+      return `<div>${esc(p.name)} · ${v ? `Version ${esc(v.release)} · Build ${esc(v.build)}` : 'Build unknown'}</div>`
+    }).join('')}
+  </footer>`)
   if (selector) {
     const el = root.querySelector(selector)
     el?.focus({ preventScroll: true })
@@ -129,6 +139,9 @@ function peopleList(st) {
 }
 
 function lookupStatus(session) {
+  if (session.status === 'incompatible') {
+    return `<p class="error" role="alert">This room uses an incompatible version of Tergo. Refresh the page or open the host’s invite link.</p>`
+  }
   return `<p class="dim pad-sm" role="status">${session.status === 'not-found' ? 'No host found yet. Check the code and ask the host to keep the room open. Still looking…' : 'Looking for the host…'}</p>`
 }
 

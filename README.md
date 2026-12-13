@@ -5,6 +5,7 @@
   <p>Team retrospectives in the browser.<br>No accounts. No app server to run. Just share a link.</p>
   <p>
     <a href="#start-a-retro">Start a retro</a> ·
+    <a href="#deploy">Deploy</a> ·
     <a href="#around-the-table">Around the table</a> ·
     <a href="#under-the-hood">Under the hood</a> ·
     <a href="#develop">Develop</a>
@@ -88,6 +89,68 @@ or Cloudflare Pages without running a backend.
   participants can inspect the underlying data. The host’s browser also saves
   the room in local storage.
 
+## Deploy
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/nirebu/tergo)
+
+**Host your own copy.** Sign in to Cloudflare, connect your Git provider,
+choose a repository and Worker name, then confirm deployment. Cloudflare
+creates a copy in your Git account and deploys from that copy, not from
+upstream. Keep the detected commands: `npm run build` then `npm run deploy`.
+[Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
+serves only the files in `dist/`. No server code or database is needed.
+
+From a local checkout with Node.js 24, run `npm ci` once, then
+`npm run build && npm run deploy`. Wrangler prompts you to sign in if needed.
+The default Worker name is `tergo`; append `-- --name my-retro` to the deploy
+command to use a different name.
+
+**No build tools needed:** in GitHub **Actions → Static site**, open a successful
+`main` run and download **tergo** under **Artifacts** (requires sign-in).
+Unzip it and upload the four files together to any HTTPS static host. Publish
+the folder containing `index.html`, not the repository. Subdirectories such as
+`/tergo/` work without redirects: room invites use URL fragments.
+
+### GitHub Pages
+
+1. In your repository, enable Actions if needed. Under **Settings → Pages →
+   Build and deployment**, choose **GitHub Actions** as the source.
+2. Under **Settings → Secrets and variables → Actions → Variables**, add a
+   repository variable `DEPLOY_PAGES` with the value `true`.
+3. Go to **Actions → Static site → Run workflow** and select `main`.
+   Open the deployment URL from the **deploy** job.
+
+Subsequent pushes to `main` publish automatically after the unit and browser
+tests pass. Pull requests build and test without deploying. Leave the variable
+unset if you only want the downloadable ZIP.
+
+### Cloudflare Pages or another static host
+
+Use Node.js 24 for the build. For Cloudflare Pages, connect the repository,
+choose **None** as the framework, `main` as the production branch, `npm run dist`
+as the build command and `dist` as the output directory. Leave the root at
+the repository root. To build and preview locally:
+
+```bash
+npm ci
+npm run dist                         # replaces dist/ on every build
+python3 -m http.server 8000 --directory dist
+```
+
+Open the hosted URL, create a room and try **copy link** in a second browser
+on another network. A `file:` or `localhost` link won’t work for remote
+teammates. Static hosting serves the app, not the peer connections: firewalls
+or VPNs can block discovery or WebRTC. Separate deployments use the same
+discovery namespace; a different domain doesn’t isolate rooms.
+
+### Connecting across deployments
+
+A room code works across sites running compatible versions of Tergo. Compare
+builds in the **About Tergo** footer below the activity. Different build IDs are
+fine: only a protocol mismatch blocks joining. If that happens, refresh or
+use the host’s invite link. Older clients without version information are
+treated as protocol 1.
+
 ## Develop
 
 ```bash
@@ -97,6 +160,11 @@ npm test          # unit tests: reducer + protocol (node --test)
 npm run test:ui   # offline Chromium smoke test
 npm run e2e       # two headless Chromium peers run a full retro over real WebRTC
 ```
+
+`npm run build` embeds the release from `package.json` and a fingerprint of
+the bundled app and static assets. Bump `protocol` in `src/version.js` for
+incompatible wire or snapshot changes, not for each release. Keep the
+discovery namespace stable so peers can report a mismatch.
 
 Layout: `src/state.js` (pure reducer), `src/protocol.js` (host-relay + takeover,
 transport-agnostic), `src/net.js` (trystero), `src/ui.js`, `src/export.js`,

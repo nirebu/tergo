@@ -99,6 +99,7 @@ h1, h2, h3, .brand { font-family: var(--serif); font-weight: 600; letter-spacing
 h2 { font-size: 22px; margin: 0 0 8px; }
 h3 { font-size: 17px; }
 #app { max-width: 1180px; margin: 0 auto; padding: 0 18px 48px; }
+.about { margin: 20px auto 0; text-align: center; font-size: 13px; overflow-wrap: anywhere; }
 
 ::selection { background: var(--accent-soft); }
 button, input, textarea, select, [role="button"] { font: inherit; }

@@ -1,10 +1,11 @@
 // The transport mesh includes visitors. Only a join request makes a visitor a
 // participant, and only participants hold retro snapshots or elect a host.
 import { applyAction, createState, migrateState, nextHostId, participant, reidentifyPeer } from './state.js'
+import { VERSION } from './version.js'
 
 export function createSession({
   selfId, room, hostKey = null, memberKey = null, name = '', create = false, preview = false,
-  send, now = () => Date.now(), restore = () => null, persist = () => {},
+  send: transmit, version = VERSION, now = () => Date.now(), restore = () => null, persist = () => {},
   onChange = () => {}, onStatus = () => {}, lookupMs = 20_000, restoreMs = 2200,
 }) {
   let id = selfId // transport provides it before attach
@@ -18,6 +19,12 @@ export function createSession({
   let restoreTimer = null
   let actSeq = 0
   const connected = new Set()
+  const versions = new Map()
+  const incompatible = new Set()
+  function send(msg, target) {
+    msg.version = version
+    transmit(msg, target)
+  }
   const lastAct = new Map()
   const isHost = () => state?.hostId === id && status === 'host'
   const owner = s => s.keyHolder ?? s.hostId
@@ -31,9 +38,17 @@ export function createSession({
     retry = deadline = null
   }
 
+  function rejectRoom() {
+    stopLookup()
+    clearTimeout(restoreTimer)
+    wantsHost = false
+    discovered = state = null
+    setStatus('incompatible')
+  }
+
   function lookup(peerId) {
-    if (wantsHost) send({ k: 'resume', hostKey }, peerId)
-    else if (!isHost()) send({ k: 'peek' }, peerId)
+    // Discover the host and its protocol before sending a recovery key.
+    if (wantsHost || !isHost()) send({ k: 'peek' }, peerId)
   }
 
   function awaitRoom() {
@@ -54,16 +69,17 @@ export function createSession({
   }
 
   function reply(peerId) {
-    if (state.replacedIds?.includes(peerId)) return
+    if (state.replacedIds?.includes(peerId) || incompatible.has(peerId)) return
     send(state.peers[peerId] ? { k: 'st', state } : peek(), peerId)
   }
 
   function publish() {
+    state.protocol = version.protocol
     persist(state)
     const snapshot = { k: 'st', state }
     let projection
     for (const peerId of connected) {
-      if (state.replacedIds?.includes(peerId)) continue
+      if (state.replacedIds?.includes(peerId) || incompatible.has(peerId)) continue
       send(state.peers[peerId] ? snapshot : (projection ??= peek()), peerId)
     }
     emit()
@@ -131,7 +147,7 @@ export function createSession({
 
   function receiveSnapshot(msg, peerId) {
     const inc = msg.state
-    if (preview || !inc || inc.room !== room || inc.hostId !== peerId) return
+    if (preview) return
     const canReclaim = wantsHost && inc.hostKey === hostKey && msg.k === 'resumeState' &&
       (!state || (owner(inc) === fallbackOwner && inc.seq >= state.seq))
     if (canReclaim) { reclaim(inc); return }
@@ -173,6 +189,7 @@ export function createSession({
     room,
     get state() { return available() },
     get status() { return status },
+    get versions() { return versions },
 
     attach() {
       if (create) {
@@ -185,7 +202,10 @@ export function createSession({
         if (wantsHost) {
           restoreTimer = setTimeout(() => {
             const saved = restore()
-            if (!state && saved?.room === room && saved.hostKey === hostKey) reclaim(saved, true)
+            if (!state && saved?.room === room && saved.hostKey === hostKey) {
+              if ((saved.protocol ?? 1) !== version.protocol) rejectRoom()
+              else reclaim(saved, true)
+            }
           }, restoreMs)
         }
         awaitRoom()
@@ -193,7 +213,24 @@ export function createSession({
     },
 
     onMessage(msg, peerId) {
-      switch (msg?.k) {
+      if (!msg || status === 'incompatible') return
+      if (['preview', 'st', 'resumeState'].includes(msg.k) &&
+          (msg.state?.room !== room || msg.state.hostId !== peerId)) return
+      // Unversioned clients speak the original protocol. Check every frame:
+      // the two transports can deliver snapshots before discovery replies.
+      const protocol = msg.version === undefined ? 1 : msg.version?.protocol
+      if (protocol !== version.protocol) {
+        incompatible.add(peerId)
+        if (isHost() && ['peek', 'join', 'resume'].includes(msg.k)) {
+          send({ k: 'incompatible' }, peerId)
+        } else if ((!state || wantsHost) && ['preview', 'st', 'resumeState', 'resumeDenied', 'incompatible'].includes(msg.k)) {
+          rejectRoom()
+        }
+        return
+      }
+      if (incompatible.has(peerId)) return
+      if (msg.version) versions.set(peerId, msg.version)
+      switch (msg.k) {
         case 'st':
         case 'resumeState':
           receiveSnapshot(msg, peerId)
@@ -215,7 +252,11 @@ export function createSession({
           break
         case 'preview': {
           const inc = msg.state
-          if (!inc || inc.room !== room || inc.hostId !== peerId || isHost() || wantsHost) return
+          if (wantsHost) {
+            send({ k: 'resume', hostKey }, peerId)
+            return
+          }
+          if (isHost()) return
           if (preview) {
             if (discovered && inc.seq <= discovered.seq) return
             discovered = inc
@@ -239,16 +280,18 @@ export function createSession({
     },
 
     onPeerJoin(peerId) {
-      if (connected.has(peerId)) return
+      if (connected.has(peerId) || status === 'incompatible') return
       connected.add(peerId)
       if (isHost()) {
         lookup(peerId) // a provisional restored host checks for a newer incumbent
         reply(peerId)
-      } else if (!state || status === 'host-left' || state.hostId === peerId) lookup(peerId)
+      } else lookup(peerId)
     },
 
     onPeerLeave(peerId) {
       if (!connected.delete(peerId)) return
+      versions.delete(peerId)
+      incompatible.delete(peerId)
       if (!state) {
         if (discovered?.hostId === peerId) {
           discovered = null
@@ -263,7 +306,7 @@ export function createSession({
         return
       }
       const availablePeers = Object.fromEntries(Object.entries(state.peers).filter(([pid]) =>
-        pid === id || connected.has(pid)))
+        pid === id || (connected.has(pid) && !incompatible.has(pid))))
       if (state.peers[id] && nextHostId(availablePeers, id, peerId) === id) {
         state.keyHolder ??= peerId
         state.hostId = id

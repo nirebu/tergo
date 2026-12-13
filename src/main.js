@@ -145,6 +145,7 @@ const hooks = {
 const facade = {
   get state() { return session?.state ?? null },
   get status() { return session?.status || 'connecting' },
+  get versions() { return session?.versions },
   get selfId() { return session?.selfId },
   submit: a => session?.submit(a),
 }

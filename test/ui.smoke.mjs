@@ -6,8 +6,8 @@ import { mkdirSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
 
 const PORT = 8131
-const BASE = `http://127.0.0.1:${PORT}`
-const CHROME = '/usr/bin/chromium'
+const BASE = `http://127.0.0.1:${PORT}` + (process.argv.includes('--dist') ? '/dist' : '')
+const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium'
 const SHOTS = process.env.SHOTS || '/tmp/tergo-shots'
 mkdirSync(SHOTS, { recursive: true })
 
@@ -84,6 +84,11 @@ try {
   assert((await page.$eval('.bigcode', el => el.textContent)).trim() === 'ABCDEFGH', 'preview shows the full code')
   assert(await page.$eval('[data-act="confirmJoin"]', b => b.disabled), 'cannot join before discovery')
   await page.screenshot({ path: `${SHOTS}/1b-mezzanine.png` })
+  await page.evaluate(() => window.__tergo.session.onMessage({
+    k: 'preview', version: { protocol: 999 }, state: { room: 'ABCDEFGH', hostId: 'other' },
+  }, 'other'))
+  assert(await page.$eval('.preview-card [role="alert"]', el => el.innerText.includes('invite link')), 'version mismatch suggests using the host invite')
+  assert(await page.$eval('[data-act="confirmJoin"]', b => b.disabled), 'incompatible preview cannot join')
   await page.click('[data-act="cancelPreview"]')
   assert(await page.$eval('#nameInput', el => el.value === 'Bob'), 'back from lookup retains display name')
   await page.click('form[data-form="createRoom"] button')
@@ -112,6 +117,7 @@ try {
     await page.click('.themeswitch [data-theme="system"]')
   }
   const desktop = () => page.setViewport({ width: 1280, height: 900 })
+  assert(await page.$eval('.about', el => /Version .+ · Build [0-9a-f]{12} · Protocol \d+/.test(el.innerText)), 'About shows the release, fingerprint and protocol without interaction')
   await phone('lobby')
   await desktop()
   await page.screenshot({ path: `${SHOTS}/2-lobby.png` })

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createSession } from '../src/protocol.js'
 import { isReady } from '../src/state.js'
+import { VERSION } from '../src/version.js'
 
 const ROOM = 'TEST2345'
 const KEY = 'host-key'
@@ -54,6 +55,66 @@ function mesh(t) {
 }
 
 const create = (net, options = {}) => net.add('A', { create: true, hostKey: KEY, memberKey: 'a', name: 'Alice', ...options })
+
+const future = { ...VERSION, protocol: VERSION.protocol + 1, build: 'future' }
+
+test('different compatible builds exchange diagnostics, actions and host duties', t => {
+  const net = mesh(t)
+  const host = create(net)
+  const version = { ...VERSION, release: '1.2.3', build: 'other' }
+  const guest = net.add('B', { version })
+  const later = net.add('C')
+  assert.deepEqual(host.versions.get('B'), version)
+  assert.deepEqual(guest.versions.get('A'), VERSION)
+  net.submit(guest, { type: 'setName', name: 'Bob' })
+  assert.equal(host.state.peers.B.name, 'Bob')
+  net.leave('A')
+  assert.equal(later.state.hostId, 'B')
+  assert.deepEqual(later.versions.get('B'), version)
+  assert.equal(guest.versions.has('A'), false)
+})
+
+test('incompatible previews, invites and recovery never acquire room state', async t => {
+  const net = mesh(t)
+  const host = create(net)
+  const visitor = net.add('V', { preview: true, version: future })
+  const guest = net.add('B', { version: future })
+  const recovery = net.add('A2', { hostKey: KEY, version: future, restore: () => ({ ...host.state, protocol: future.protocol }) })
+  const offline = mesh(t).add('A3', { hostKey: KEY, version: future, restore: () => structuredClone(host.state) })
+  await nextTurn()
+  for (const session of [visitor, guest, recovery, offline]) {
+    assert.equal(session.status, 'incompatible')
+    assert.equal(session.state, null)
+    assert.equal(session.confirmJoin(), false)
+  }
+  net.inject('B', 'A', { k: 'join', version: future, name: 'Bob' })
+  net.drain()
+  assert.deepEqual(Object.keys(host.state.peers), ['A'])
+  assert.equal(host.status, 'host')
+})
+
+test('unversioned messages belong to protocol 1 only', t => {
+  for (const protocol of [1, 2]) {
+    const net = mesh(t)
+    const version = { ...VERSION, protocol }
+    const host = create(net, { version })
+    net.add('B', { preview: true, version })
+    net.inject('B', 'A', { k: 'join', name: 'Legacy' })
+    net.drain()
+    assert.equal(host.state.peers.B?.name, protocol === 1 ? 'Legacy' : undefined)
+  }
+})
+
+test('incompatible actions and takeover snapshots cannot change a live room', t => {
+  const net = mesh(t)
+  const host = create(net)
+  const guest = net.add('B')
+  net.inject('B', 'A', { k: 'act', version: future, a: { type: 'setName', name: 'Changed' }, n: 1 })
+  net.inject('A', 'B', { k: 'st', version: future, state: { ...host.state, seq: 100, stage: 'done' } })
+  net.drain()
+  assert.notEqual(host.state.peers.B.name, 'Changed')
+  assert.equal(guest.state.stage, 'lobby')
+})
 
 test('lookup waits for a host, never creates one, and can succeed after not-found', async t => {
   const meshNet = mesh(t)

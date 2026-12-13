@@ -2,10 +2,13 @@
   "name": "tergo",
   "version": "0.1.0",
   "description": "Serverless team retrospectives - staged, P2P, human-centered",
-  "main": "index.js",
+  "private": true,
   "scripts": {
     "test": "node --test test/",
-    "build": "esbuild src/main.js --bundle --format=iife --outfile=bundle.js --minify",
+    "build": "node scripts/build.mjs",
+    "dist": "npm run build && npm run stage",
+    "stage": "node scripts/dist.mjs",
+    "deploy": "npm run stage && npx --yes wrangler@4 deploy",
     "serve": "python3 -m http.server 8000",
     "e2e": "node test/e2e.mjs",
     "test:ui": "node test/ui.smoke.mjs"
